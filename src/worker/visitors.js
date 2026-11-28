@@ -264,6 +264,7 @@ export async function upsertVisitorProfile(env, tgUser, extra = {}) {
     photo_count: Number(existing.photo_count) || 0,
     link_count: Number(existing.link_count) || 0,
     last_preview: extra.lastPreview !== undefined ? String(extra.lastPreview).slice(0, 120) : existing.last_preview || '',
+    last_sender: extra.lastSender !== undefined ? String(extra.lastSender) : existing.last_sender || '',
     note: existing.note || '',
     ...(resolvedSource ? { source: resolvedSource, source_at: resolvedSourceAt || now } : {}),
     ...(extra.threadId !== undefined ? { thread_id: extra.threadId } : {}),
@@ -346,6 +347,7 @@ export async function addPendingReviewMessage(env, tgUser, entry) {
     photo_count: Number(existing.photo_count) || 0,
     link_count: Number(existing.link_count) || 0,
     last_preview: existing.last_preview || '',
+    last_sender: existing.last_sender || '',
     note: existing.note || '',
     ...(resolvedSource ? { source: resolvedSource, source_at: resolvedSourceAt || nowIso } : {}),
     pendingReview: nextPending,
@@ -488,23 +490,26 @@ export async function recordVisitorExchange(env, userId, msg, options = {}) {
   rec.photo_count = storedExchange.photoCount;
   rec.link_count = storedExchange.linkCount;
   rec.last_seen_at = nowIso;
+  const prevLastSender = rec.last_sender || '';
+  const nextLastSender = sender === 'admin' ? 'admin' : 'visitor';
+  rec.last_sender = nextLastSender;
   if (preview) {
     rec.last_preview = sender === 'admin' ? `我：${preview}`.slice(0, 120) : preview.slice(0, 120);
   }
 
-  // Routine message exchanges only change per-visitor message/media counts & previews; keep the
-  // 10-minute overview cache warm unless this is a brand-new visitor with no prior profile row.
-  const isNewVisitor = !storedRec;
+  // Keep the 10-minute overview cache warm on repeat messages from the same side;
+  // invalidate only when a brand-new visitor arrives or `last_sender` flips (`awaitingReply` changes).
+  const shouldInvalidateOverview = !storedRec || prevLastSender !== nextLastSender;
   if (store.mode === 'kv') {
     await Promise.all([
       store.putVisitor(uid, rec),
       addToVisitorIndex(env, uid),
-      ...(isNewVisitor ? [invalidateVisitorSummaryCache(env)] : []),
+      ...(shouldInvalidateOverview ? [invalidateVisitorSummaryCache(env)] : []),
     ]);
   } else {
     await Promise.all([
       store.putVisitor(uid, rec),
-      ...(isNewVisitor ? [invalidateVisitorSummaryCache(env)] : []),
+      ...(shouldInvalidateOverview ? [invalidateVisitorSummaryCache(env)] : []),
     ]);
   }
 
@@ -716,6 +721,7 @@ export async function clearVisitorHistory(env, userId, mode = 'archive', tgCallF
   rec.photo_count = 0;
   rec.link_count = 0;
   rec.last_preview = '';
+  rec.last_sender = '';
   await store.putVisitor(uid, rec);
   await invalidateVisitorSummaryCache(env);
 
@@ -771,6 +777,10 @@ export async function getVisitorDetail(env, userId, knownSupergroupId = null, kn
     base.visitor_msg_count !== undefined ? Number(base.visitor_msg_count || 0) : totalMsgs;
   const adminMsgs = Number(base.admin_msg_count || 0);
   const pendingReview = filterFreshPendingReview(base.pendingReview);
+  // Only count explicitly recorded `last_sender === 'visitor'` as awaiting reply so legacy pre-v2.1
+  // historical conversations never retroactively light up as false unread/awaiting badges on upgrade.
+  const previewText = String(base.last_preview || '');
+  const explicitLastSender = String(base.last_sender || '');
 
   return {
     userId: uid,
@@ -788,7 +798,9 @@ export async function getVisitorDetail(env, userId, knownSupergroupId = null, kn
     admin_msg_count: adminMsgs,
     photo_count: Number(base.photo_count || 0),
     link_count: Number(base.link_count || 0),
-    last_preview: base.last_preview || '',
+    last_preview: previewText,
+    lastSender: explicitLastSender,
+    awaitingReply: explicitLastSender === 'visitor' && !isBanned && !isClosed,
     note: base.note || '',
     source: base.source || '',
     source_at: base.source_at || null,
@@ -806,7 +818,7 @@ export async function listVisitors(env, options = {}) {
   const { search = '', filter = 'all', limit = 60 } = options;
   if (!env?.TOPIC_MAP && !env?.DB) {
     return {
-      stats: { total: 0, active: 0, trusted: 0, banned: 0, closed: 0, pendingReview: 0 },
+      stats: { total: 0, active: 0, trusted: 0, banned: 0, closed: 0, pendingReview: 0, awaitingReply: 0, needsAttention: 0 },
       sourceStats: [],
       items: [],
     };
@@ -895,6 +907,10 @@ export async function listVisitors(env, options = {}) {
     banned: details.filter((v) => v.isBanned).length,
     closed: details.filter((v) => v.isClosed && !v.isBanned).length,
     pendingReview: details.filter((v) => !v.isBanned && (v.pendingReview?.length || 0) > 0).length,
+    awaitingReply: details.filter((v) => v.awaitingReply).length,
+    needsAttention: details.filter(
+      (v) => !v.isBanned && ((v.pendingReview?.length || 0) > 0 || v.awaitingReply)
+    ).length,
   };
   const sourceStats = computeSourceStats(details);
 
@@ -913,6 +929,8 @@ export async function listVisitors(env, options = {}) {
         existingCache &&
         existingCache.stats &&
         typeof existingCache.stats.pendingReview === 'number' &&
+        typeof existingCache.stats.awaitingReply === 'number' &&
+        typeof existingCache.stats.needsAttention === 'number' &&
         Array.isArray(existingCache.sourceStats) &&
         Date.now() - Number(existingCache.cachedAt || 0) < VISITOR_SUMMARY_TTL_MS;
       if (!cacheFresh) {
@@ -928,6 +946,7 @@ export async function listVisitors(env, options = {}) {
 
   const q = String(search || '').trim().toLowerCase();
   const filtered = details.filter((v) => {
+    if (filter === 'awaiting' && !v.awaitingReply) return false;
     if (filter === 'pending' && (v.isBanned || !(v.pendingReview?.length > 0))) return false;
     if (filter === 'banned' && !v.isBanned) return false;
     if (filter === 'trusted' && (!v.isTrusted || v.isBanned)) return false;
@@ -954,7 +973,7 @@ export async function listVisitors(env, options = {}) {
 export async function getVisitorOverview(env) {
   if (!env?.TOPIC_MAP && !env?.DB) {
     return {
-      stats: { total: 0, active: 0, trusted: 0, banned: 0, closed: 0, pendingReview: 0 },
+      stats: { total: 0, active: 0, trusted: 0, banned: 0, closed: 0, pendingReview: 0, awaitingReply: 0, needsAttention: 0 },
       sourceStats: [],
       recent: [],
       cached: false,
@@ -977,6 +996,8 @@ export async function getVisitorOverview(env) {
       cached &&
       cached.stats &&
       typeof cached.stats.pendingReview === 'number' &&
+      typeof cached.stats.awaitingReply === 'number' &&
+      typeof cached.stats.needsAttention === 'number' &&
       Date.now() - Number(cached.cachedAt || 0) < VISITOR_SUMMARY_TTL_MS
     ) {
       return {
@@ -1065,8 +1086,19 @@ export async function applyVisitorAction(env, userId, action, payload = {}) {
       rec.note = String(payload.note || '').slice(0, 300);
       recordDirty = true;
       break;
+    case 'mark_read':
+      if (rec.last_sender === 'visitor') {
+        rec.last_sender = 'read';
+        recordDirty = true;
+      }
+      break;
     default:
       throw new Error(`Unsupported action: ${action}`);
+  }
+
+  // No-op fast path for idempotent `mark_read` when already read/replied (0 writes, 0 cache churn)
+  if (action === 'mark_read' && !recordDirty) {
+    return await getVisitorDetail(env, uid, null, existingRec || null);
   }
 
   // In D1 mode, ensure visitors acted upon via ban/trust (e.g. direct ban/trust by UID) exist in
@@ -1079,11 +1111,65 @@ export async function applyVisitorAction(env, userId, action, payload = {}) {
     await store.putVisitor(uid, rec);
   }
 
-  if (store.mode === 'kv') {
+  if (store.mode === 'kv' && action !== 'mark_read') {
     await addToVisitorIndex(env, uid);
   }
   await invalidateVisitorSummaryCache(env);
   return await getVisitorDetail(env, uid, null, recordDirty || existingRec || shouldCreateD1Stub ? rec : null);
+}
+
+/**
+ * Lightweight helper to clear `awaitingReply` when the owner views chat messages or reacts with an emoji.
+ * Idempotent: performs zero writes when the visitor is not currently marked `last_sender === 'visitor'`.
+ */
+export async function markVisitorRead(env, userId) {
+  const uid = String(userId || '');
+  if ((!env?.TOPIC_MAP && !env?.DB) || !/^\d+$/.test(uid)) return false;
+  const store = getStore(env);
+  const existing = await store.getVisitor(uid);
+  if (!existing || existing.last_sender !== 'visitor') return false;
+  await store.putVisitor(uid, { ...existing, last_sender: 'read' });
+  await invalidateVisitorSummaryCache(env);
+  return true;
+}
+
+/**
+ * Clears `awaitingReply` across all currently awaiting visitors (batch "全部标为已读").
+ */
+export async function markAllVisitorsRead(env) {
+  if (!env?.TOPIC_MAP && !env?.DB) return { updatedCount: 0 };
+  const store = getStore(env);
+  let pairs = [];
+  if (store.mode === 'd1') {
+    const rows = await store.listVisitorRecords({ limit: 500 });
+    pairs = rows
+      .filter((r) => r?.uid && r?.record)
+      .map((r) => ({ uid: String(r.uid), rec: r.record }));
+  } else {
+    const indexedRaw = await safeGetJSON(env.TOPIC_MAP, VISITOR_INDEX_KEY, []);
+    const ids = Array.from(new Set((Array.isArray(indexedRaw) ? indexedRaw : []).map(String))).slice(0, 500);
+    const loaded = await Promise.all(
+      ids.map(async (uid) => ({ uid, rec: await store.getVisitor(uid) }))
+    );
+    pairs = loaded.filter((item) => item.rec);
+  }
+
+  const candidates = pairs.filter((item) => item.rec.last_sender === 'visitor' && !item.rec.closed);
+  if (candidates.length === 0) return { updatedCount: 0 };
+
+  // Exclude banned visitors so `updatedCount` matches the visible `awaitingReply` count exactly
+  const kv = env?.TOPIC_MAP || null;
+  const bannedFlags = kv
+    ? await Promise.all(candidates.map(({ uid }) => kv.get(`banned:${uid}`).catch(() => null)))
+    : candidates.map(() => null);
+  const awaiting = candidates.filter((_, idx) => bannedFlags[idx] !== '1');
+  if (awaiting.length === 0) return { updatedCount: 0 };
+
+  await Promise.all(
+    awaiting.map(({ uid, rec }) => store.putVisitor(uid, { ...rec, last_sender: 'read' }))
+  );
+  await invalidateVisitorSummaryCache(env);
+  return { updatedCount: awaiting.length };
 }
 
 /**

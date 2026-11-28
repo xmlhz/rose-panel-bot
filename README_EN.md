@@ -21,7 +21,7 @@
   <a href="#sponsor">🧧 Sponsors</a>
 </p>
 
-<sub><b>Zero-group Anti-Spam Telegram PM Bot where you chat, view stickers & send photos right inside the panel</b> — +400% Faster In-Panel Chat Sync on Cloudflare D1 · In-Panel Replies/Photos/Stickers & Recall · Bidirectional Emoji Reaction Sync · 5-Layer Shield + 4 Verification Modes (incl. animated sticker quizzes) · Custom Auto-Reply · Includes a <b>0.2-Second Personal Panel</b> (Shareable QR Poster & Referral Tracking / Modular Probe with Offline Alerts / Site Bookmarks / Pixel Day-Night Slider) on Cloudflare Workers Free Tier</sub>
+<sub><b>Zero-group Anti-Spam Telegram PM Bot where you chat, view stickers & send photos right inside the panel</b> — +400% Faster In-Panel Chat Sync + Full-History Pagination & Search on Cloudflare D1 · Awaiting-Reply Tracking & 1-Tap Scene Statuses (12 Built-in Animated Stickers) · Bidirectional Emoji Reaction Sync · 5-Layer Shield + 4 Verification Modes · Includes a <b>0.2-Second Personal Panel</b> (5 Themes & Glass Dock / Zero-Command Forwarded Audio Playlist / Shareable QR Poster / Multi-Protocol Probe with Alerts / Site Bookmarks / Pixel Day-Night Slider) on Cloudflare Workers Free Tier</sub>
 
 </div>
 
@@ -31,7 +31,7 @@
 
 ---
 
-## <img src="docs/assets/stickers/mail.webp" width="24" height="24" align="absmiddle" /> Live Motion Showcase (3 Real-App Clips)
+## <img src="docs/assets/stickers/mail.webp" width="24" height="24" align="absmiddle" /> Live Motion Showcase (4 Animated Walkthroughs)
 
 ### 1 · Direct In-Panel Chat & Phone Album Photo Replies
 
@@ -57,8 +57,18 @@
   <img src="docs/assets/demo-panel.webp" alt="Photo archive, live multi-protocol probe refresh, private sites, and 224x84 pixel Day/Night slider" width="94%" />
 </div>
 
-- **224×84 Pixel Day/Night Bubble Slider**: scrub the crystal magnifier to toggle **Dark / Follow Telegram / Light** with a full-screen circular View Transition ripple synced to Telegram chrome; edge-injected splash + local SWR cache open in 0.2s, with **customizable bottom navigation order & default landing tab** (auto-skipping tabs hidden from guests while preserving deep links) and an automatic **What's New** modal after upgrades;
-- Filter exchanged photos by sender; inspect live **Komari / Nezha (v1·v0) / NodeGet / Generic JSON** server metrics (with per-line **latency & packet loss display** for Komari — requires adding Ping Tasks in the Komari dashboard, currently Komari-only — plus optional offline & resource alerts, off by default) and **Public / 🔒 Private** site bookmarks; generate **light/dark shareable QR card posters with Open Graph previews, `src_` referral tracking, and monthly unique visitor counts**; swap animated `.webp` / `.webm` / `.tgs` emblems via `/set` with 3-way private avatar options.
+- **224×84 Pixel Day/Night Bubble Slider & 5 Themes + Frosted Glass Dock**: scrub the crystal magnifier to toggle **Dark / Follow Telegram / Light** with a full-screen circular View Transition ripple synced to Telegram chrome; choose from **5 palettes (Rose / Ocean / Matcha / Lavender / Mono)** and **Solid / Frosted Glass** bottom dock styles with 0ms edge-injected splash and **customizable bottom navigation order & default landing tab**;
+- **Portable Playlist on the Go & 1-Tap Scene Statuses**: whenever you hear a track you like on Telegram (music channels, groups, or music bots), just forward it directly to your own bot (multi-select supported) and your card automatically organizes it into a **"🎵 Recently Listening"** playlist (auto-hidden when empty; visitors tap **"🎧 听这首"** for zero-egress native `sendAudio` playback with `/start song_<id>` deep-link fallback and zero `file_id` exposure); tap the card status pill for 1-tap scene presets, 12 built-in animated stickers (no Telegram Premium required), and isolated temporary auto-replies;
+- Filter exchanged photos by sender, with **unlimited cursor pagination & full-history message search** when D1 is bound; inspect live **Komari / Nezha (v1·v0) / NodeGet / Generic JSON** server metrics (with per-line **latency & packet loss display** for Komari — requires adding Ping Tasks in the Komari dashboard, currently Komari-only — plus optional offline & resource alerts, off by default) and **Public / 🔒 Private** site bookmarks; generate **light/dark shareable QR card posters with Open Graph previews, `src_` referral tracking, and monthly unique visitor counts**; swap animated `.webp` / `.webm` / `.tgs` emblems via `/set` with 3-way private avatar options.
+
+### 4 · Portable Playlist: Forward Songs Anywhere → Auto-Organized Card & Native Playback (iPhone Duo)
+
+<div align="center">
+  <img src="docs/assets/demo-music.webp" alt="iPhone Duo walkthrough: zero-command audio forwarding to card playlist, native sendAudio playback, and settings reorder" width="94%" />
+</div>
+
+- **Forward anywhere, auto-organized**: Whenever you come across a track you like on Telegram (music channels, groups, music bots, or friends — multi-select supported), simply forward the native audio directly to your bot in private chat (non-reply) with zero commands. RosePanel automatically organizes it into your card's **"🎵 Recently Listening"** playlist with title, artist, duration, and optional public channel post link (auto-hidden when empty, with a 1-tap `🗑️ Remove` undo button on the receipt).
+- **Zero-egress native delivery**: Visitors tap **"🎧 听这首"** to receive original-quality audio directly via Telegram `sendAudio` (zero Cloudflare egress, raw `file_id` never exposed to clients; cold visitors automatically fall back to `/start song_<id>` without bypassing PM verification), while owners can toggle visibility, rename, reorder, or delete tracks inside Settings.
 
 ---
 
@@ -123,8 +133,8 @@ Unused modules stay completely hidden and add zero overhead:
 
 | Module | Default | Activation | Notes |
 | :--- | :---: | :--- | :--- |
-| **🪪 Personal Card + 🌐 Public/Private Sites** | Core | `BOT_TOKEN` + `TOPIC_MAP` KV | 0.2s panel with pixel Day/Night slider, animated emblems, dual-layer sites, shareable QR poster, Open Graph link previews, `src_<channel>` referral tracking, per-user monthly visitor count (admin-only by default; fail-open if Cloudflare KV's ~500 new visitors/day free write quota is exceeded, never blocking card loads), and a visitor-only footer signature with a "Want one?" deployment guide (toggleable off anytime in Settings) |
-| **👤 Bidirectional PM Bot + 5-Layer Shield** | Optional | Works with `ADMIN_IDS` (Bot DM push), or `/bind` in a Topics group (optional, recommended for high volume) | Ready out-of-the-box via Bot DM push (quote-reply to respond), direct in-panel chat/photos & signed sticker rendering (+400% faster chat sync on D1), bidirectional emoji reaction sync, archive, CAS + sticker quizzes + probation review; `/bind` switches automatically to per-visitor Forum Topics |
+| **🪪 Personal Card + 🌐 Public/Private Sites** | Core | `BOT_TOKEN` + `TOPIC_MAP` KV | 0.2s panel with 5 palettes & frosted glass dock, pixel Day/Night slider, animated emblems, 1-tap scene statuses (12 built-in animated stickers), **zero-command forwarded audio playlist (`sendAudio` zero-egress delivery, auto-hidden when empty)**, dual-layer sites, shareable QR poster, Open Graph previews, `src_<channel>` referral tracking, and per-user monthly visitor counts (admin-only by default) |
+| **👤 Bidirectional PM Bot + 5-Layer Shield** | Optional | Works with `ADMIN_IDS` (Bot DM push), or `/bind` in a Topics group (optional, recommended for high volume) | Ready out-of-the-box via Bot DM push (quote-reply to respond), direct in-panel chat/photos & signed sticker rendering (+400% faster chat sync, unlimited pagination & full-history search on D1), awaiting-reply tracking, bidirectional emoji reaction sync, archive, CAS + sticker quizzes + probation review; `/bind` switches automatically to per-visitor Forum Topics |
 | **📡 Pluggable Server Probe** | Optional | Pick provider & URL in Mini App | **Komari / Nezha (v1·v0) / NodeGet / Generic JSON**; per-line **latency & packet loss display** (requires configuring Ping Tasks in the Komari dashboard; currently Komari-only), Admin-Only toggle & optional offline/resource alerts (off by default) |
 | **🛡️ CF Turnstile Strict Mode** | Optional | `TURNSTILE_SITE_KEY` & `SECRET` | Auto-escalates high-risk ads or toggle manually in Settings |
 | **🌸 Group Check-in, Points & Badges** | Optional | `ENABLE_CHECKIN="true"` or in-app switch | Off by default for personal cards; 1-click on for group communities |
@@ -281,6 +291,7 @@ Then reverse-proxy `127.0.0.1:8787` with Caddy for automatic HTTPS.
 ## <img src="docs/assets/stickers/hug.webp" width="22" height="22" align="absmiddle" /> Credits & Tech Stack
 
 - Protocol & Ecosystem: [Komari Monitor](https://github.com/komari-monitor/komari) · [Combot Anti-Spam (CAS)](https://cas.chat/) · [jikssha/telegram_private_chatbot](https://github.com/jikssha/telegram_private_chatbot)
+- Community & Acknowledgements: [LINUX DO](https://linux.do/) · [NodeSeek](https://www.nodeseek.com/)
 - Open-Source Stack: [Cloudflare Workers](https://workers.cloudflare.com/) · [Telegram Mini Apps](https://core.telegram.org/bots/webapps) · [React](https://react.dev/) · [Vite](https://vitejs.dev/) · [Lucide Icons](https://lucide.dev/) · [lottie-web](https://github.com/airbnb/lottie-web)
 
 ---

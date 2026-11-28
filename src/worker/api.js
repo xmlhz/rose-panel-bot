@@ -12,6 +12,7 @@ import {
   resolveBotUsername,
   reviewPendingVisitor,
   sendAdminDirectVisitorReply,
+  sendMusicTrackToUser,
   syncTelegramBotSurface,
 } from './bot.js';
 import { getLeaderboard, getMemberTicket, performCheckin } from './checkin.js';
@@ -51,6 +52,7 @@ import {
   getVisitorHistory,
   getVisitorOverview,
   listVisitors,
+  markAllVisitorsRead,
   recallAdminVisitorMessage,
   searchVisitorMessages,
 } from './visitors.js';
@@ -273,6 +275,7 @@ export async function handleApiRequest(request, env, url, ctx = null) {
     let blockedSpamCount = 0;
     let blockedToday = 0;
     let pendingReviewCount = 0;
+    let awaitingReplyCount = 0;
     let inboxStatus = null;
     let visitStats = null;
     if (auth.isAdmin) {
@@ -288,6 +291,7 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       blockedSpamCount = spamCount;
       blockedToday = todaySpamCount;
       pendingReviewCount = Number(overview.stats?.pendingReview || 0);
+      awaitingReplyCount = Number(overview.stats?.awaitingReply || 0);
       inboxStatus = status;
       visitStats = monthlyStats;
     } else if (config.profile?.showVisitCounter === true) {
@@ -308,7 +312,7 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       visitorSummary,
       recentVisitors,
       blockedSpamCount,
-      ...(auth.isAdmin ? { visitStats, blockedToday, pendingReviewCount } : {}),
+      ...(auth.isAdmin ? { visitStats, blockedToday, pendingReviewCount, awaitingReplyCount } : {}),
       appVersion: auth.isAdmin ? APP_VERSION : undefined,
     });
   }
@@ -322,6 +326,30 @@ export async function handleApiRequest(request, env, url, ctx = null) {
     const source = typeof body?.source === 'string' ? body.source : '';
     const chatRes = await initiateChatFromMiniApp(env, url.origin, auth.user, config, { source });
     return json({ ok: true, ...chatRes });
+  }
+
+  // POST /api/music/play — delivers an owner-curated playlist track via Telegram sendAudio (zero CF egress, fileId stays server-side)
+  if (path === '/api/music/play' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const trackId = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!trackId) {
+      return json({ ok: false, error: '缺少曲目 ID' }, 400);
+    }
+    const playRes = await sendMusicTrackToUser(env, url.origin, auth.user?.id || '', trackId, config, {
+      isAdmin: auth.isAdmin,
+      fromStart: false,
+    });
+    if (!playRes.ok) {
+      return json(
+        {
+          ok: false,
+          error: playRes.error || '发送音频失败',
+          ...(playRes.sourceUrl ? { sourceUrl: playRes.sourceUrl } : {}),
+        },
+        playRes.status || 400
+      );
+    }
+    return json(playRes);
   }
 
   // POST /api/checkin
@@ -372,6 +400,12 @@ export async function handleApiRequest(request, env, url, ctx = null) {
         getVisitStats(env, config),
       ]);
       return json({ ok: true, ...data, blockedSpamCount, blockedToday, visitStats });
+    }
+
+    // POST /api/admin/visitors/mark-all-read — batch clear all awaitingReply markers
+    if (path === '/api/admin/visitors/mark-all-read' && method === 'POST') {
+      const res = await markAllVisitorsRead(env);
+      return json({ ok: true, ...res });
     }
 
     // GET /api/admin/visitors/:userId
@@ -692,6 +726,46 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       return json({ ok: true, config: sanitizeAdminConfig(config, env, inboxStatus) });
     }
 
+    // POST /api/admin/status — 1-tap scene status & auto-reply quick switch from profile card
+    if (path === '/api/admin/status' && method === 'POST') {
+      const body = await readJsonBody(request);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ ok: false, error: '无效的状态参数' }, 400);
+      }
+      const profilePatch = {};
+      if (typeof body.statusTone === 'string') profilePatch.statusTone = body.statusTone;
+      if (typeof body.statusText === 'string') profilePatch.statusText = body.statusText;
+      if (typeof body.statusSticker === 'string') profilePatch.statusSticker = body.statusSticker;
+
+      const pmBotPatch = {};
+      if (typeof body.statusAutoReplyEnabled === 'boolean') {
+        pmBotPatch.statusAutoReplyEnabled = body.statusAutoReplyEnabled;
+      }
+      if (typeof body.statusAutoReplyText === 'string') {
+        pmBotPatch.statusAutoReplyText = body.statusAutoReplyText;
+      }
+
+      const patch = {
+        ...(Object.keys(profilePatch).length > 0 ? { profile: profilePatch } : {}),
+        ...(Object.keys(pmBotPatch).length > 0 ? { pmBot: pmBotPatch } : {}),
+      };
+      if (Object.keys(patch).length > 0) {
+        await savePanelConfig(env, patch);
+      }
+      const [latestCfg, inboxStatus] = await Promise.all([
+        loadPanelConfig(env),
+        loadAdminInboxStatus(env),
+      ]);
+      const visitStats = latestCfg.profile?.showVisitCounter
+        ? await getVisitStats(env, latestCfg, new Date(), { includeLastMonth: false })
+        : null;
+      return json({
+        ok: true,
+        config: sanitizePublicConfig(latestCfg, env, true, url.origin, visitStats),
+        adminConfig: sanitizeAdminConfig(latestCfg, env, inboxStatus),
+      });
+    }
+
     // PUT /api/admin/config
     if (path === '/api/admin/config' && method === 'PUT') {
       const body = await readJsonBody(request);
@@ -715,6 +789,29 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       // /setup is the explicit place that (re)sets it.
       if (/^https:\/\//i.test(url.origin) && !config.siteOrigin) {
         body.siteOrigin = url.origin;
+      }
+      // Never accept client-supplied Telegram fileId / fileUniqueId / sourceUrl on playlist tracks;
+      // savePanelConfig restores server-owned fields by matching existing track IDs and preserves
+      // any newly forwarded tracks newer than `baseAt`.
+      if (body.music && typeof body.music === 'object') {
+        const sanitizedMusic = {
+          ...(body.music.enabled !== undefined ? { enabled: body.music.enabled } : {}),
+          ...(body.music.title !== undefined ? { title: body.music.title } : {}),
+        };
+        if (Array.isArray(body.music.tracks)) {
+          sanitizedMusic.tracks = body.music.tracks
+            .filter((t) => t && typeof t === 'object')
+            .map((t) => ({
+              id: t.id,
+              ...(t.title !== undefined ? { title: t.title } : {}),
+              ...(t.performer !== undefined ? { performer: t.performer } : {}),
+            }));
+          const rawBaseAt = Number(body.music.baseAt);
+          if (Number.isFinite(rawBaseAt) && rawBaseAt > 0) {
+            sanitizedMusic.baseAt = Math.trunc(rawBaseAt);
+          }
+        }
+        body.music = sanitizedMusic;
       }
       const saved = await savePanelConfig(env, body);
       const nextSurfaceSig = JSON.stringify({

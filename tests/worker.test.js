@@ -32,12 +32,15 @@ import {
   VISITOR_REACTION_LIMIT_PER_MIN,
   WEBHOOK_UPDATES_REV,
   WEBHOOK_UPDATES_REV_KEY,
+  buildBotCommandSets,
   buildVisitorCardCaption,
   buildVisitorCardText,
   checkRateLimit,
   completeTurnstileVerification,
   ensureWebhookReactionSubscription,
+  extractMusicTrackFromMessage,
   formatSafeReviewPreviewHtml,
+  formatTrackDuration,
   generateInlineChallenge,
   generateStickerChallenge,
   handleTelegramUpdate,
@@ -45,6 +48,7 @@ import {
   matchKeywordReply,
   parseStickerQuizInput,
   reviewPendingVisitor,
+  sendMusicTrackToUser,
   startVisitorProbation,
   syncTelegramBotSurface,
 } from '../src/worker/bot.js';
@@ -53,13 +57,17 @@ import {
   CHAT_RETENTION_DAYS_OPTIONS,
   DEFAULT_CONFIG,
   DEFAULT_DOCK_STYLE,
+  DEFAULT_MUSIC,
   DEFAULT_NAV_ORDER,
   DEFAULT_THEME_PRESET,
   DOCK_STYLE_IDS,
+  MAX_MUSIC_TRACKS,
   THEME_PRESET_IDS,
   loadPanelConfig,
   normalizeChatRetentionDays,
   normalizeDockStyle,
+  normalizeMusic,
+  normalizeMusicSourceUrl,
   normalizeNavOrder,
   normalizeThemePreset,
   resolveSupergroupId,
@@ -139,9 +147,14 @@ import {
   upsertVisitorProfile,
 } from '../src/worker/visitors.js';
 import {
+  computeDaylightTokens,
+  describeDaylightStage,
   getDockStyleMeta,
   getThemeChromeBg,
   getThemePresetMeta,
+  isDaylightDark,
+  normalizeDaylightPos,
+  settleDaylightPos,
 } from '../web/src/lib/themes.js';
 import {
   buildSourceLink as buildClientSourceLink,
@@ -7518,6 +7531,7 @@ describe('Cloudflare D1 storage layer, schema idempotency, map fallback & daily 
       'messages',
       'meta',
       'migrated_visitors',
+      'music_tracks',
       'rate_limits',
       'topic_map',
       'visit_seen',
@@ -9065,6 +9079,79 @@ describe('Theme presets & frosted glass dock style', () => {
     expect(getThemeChromeBg('dark', 'ocean')).toBe('#0f141a');
     expect(getThemeChromeBg('light', 'unknown')).toBe('#faf4f5');
 
+    // Stepless daylight dimming engine: smooth perceptual luminance across 0..1 (zero sudden dawn cliff!)
+    // across all 5 palettes with guaranteed WCAG contrast at every stop
+    expect(normalizeDaylightPos(1.5)).toBe(1);
+    expect(normalizeDaylightPos(-0.4)).toBe(0);
+    expect(normalizeDaylightPos('bad', 0.5)).toBe(0.5);
+    expect(settleDaylightPos(0.015)).toBe(0);
+    expect(settleDaylightPos(0.49)).toBe(0.5);
+    expect(settleDaylightPos(0.985)).toBe(1);
+    expect(settleDaylightPos(0.6)).toBe(0.6);
+    expect(settleDaylightPos(0.32)).toBe(0.32);
+
+    expect(describeDaylightStage(0).id).toBe('night');
+    expect(describeDaylightStage(0.25).id).toBe('starlit');
+    expect(describeDaylightStage(0.5).id).toBe('dusk');
+    expect(describeDaylightStage(0.65).id).toBe('dawn');
+    expect(describeDaylightStage(0.8).id).toBe('mist');
+    expect(describeDaylightStage(1).id).toBe('day');
+    expect(isDaylightDark(0.5)).toBe(true);
+    expect(isDaylightDark(0.6)).toBe(false);
+
+    const luminance = (hex) => {
+      const rgb = [1, 3, 5]
+        .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    };
+    const lightnessLstar = (hex) => {
+      const y = luminance(hex);
+      return y <= 0.008856 ? y * 903.3 : 116 * Math.cbrt(y) - 16;
+    };
+    const contrastRatio = (a, b) => {
+      const la = luminance(a);
+      const lb = luminance(b);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+
+    for (const preset of THEME_PRESET_IDS) {
+      const night = computeDaylightTokens(0, preset);
+      const dusk = computeDaylightTokens(0.5, preset);
+      const dawn = computeDaylightTokens(0.6, preset);
+      const mist = computeDaylightTokens(0.8, preset);
+      const day = computeDaylightTokens(1, preset);
+
+      expect(night.chromeBg).toBe(getThemeChromeBg('dark', preset));
+      expect(day.chromeBg).toBe(getThemeChromeBg('light', preset));
+      expect(getThemeChromeBg(0.5, preset)).toBe(dusk.chromeBg);
+      expect(dusk.chromeBg).not.toBe(night.chromeBg);
+      expect(dusk.chromeBg).not.toBe(day.chromeBg);
+      expect(dawn.chromeBg).not.toBe(dusk.chromeBg);
+      expect(mist.chromeBg).not.toBe(day.chromeBg);
+
+      // Verify zero brightness cliff across every 0.01 step (0.00 -> 1.00) and WCAG AA everywhere
+      let prevL = null;
+      for (let i = 0; i <= 100; i += 1) {
+        const p = i / 100;
+        const tok = computeDaylightTokens(p, preset);
+        const curL = lightnessLstar(tok.vars['--bg']);
+        if (prevL !== null) {
+          expect(Math.abs(curL - prevL)).toBeLessThan(3.0);
+        }
+        prevL = curL;
+        expect(contrastRatio(tok.vars['--text'], tok.vars['--bg'])).toBeGreaterThanOrEqual(4.4);
+        expect(contrastRatio(tok.vars['--text'], tok.vars['--bg-elevated'])).toBeGreaterThanOrEqual(4.3);
+      }
+
+      // Canonical stops remain high-contrast WCAG AAA (>= 7.0)
+      for (const p of [0, 0.5, 0.8, 1]) {
+        const tok = computeDaylightTokens(p, preset);
+        expect(contrastRatio(tok.vars['--text'], tok.vars['--bg'])).toBeGreaterThanOrEqual(7);
+        expect(contrastRatio(tok.vars['--text'], tok.vars['--bg-elevated'])).toBeGreaterThanOrEqual(6.5);
+      }
+    }
+
     const kv = createMemoryKV();
     const env = { TOPIC_MAP: kv };
 
@@ -9149,19 +9236,23 @@ describe('Cloudflare D1 Stage 3: visitors, atomic rate_limits, visit_seen & visi
 
     const env = { TOPIC_MAP: createMemoryKV(), DB: db };
     const version = await ensureSchema(env);
-    expect(version).toBe(2);
-    expect(await db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).first('value')).toBe('2');
+    expect(version).toBe(SCHEMA_VERSION);
+    expect(await db.prepare(`SELECT value FROM meta WHERE key = 'schema_version'`).first('value')).toBe(
+      String(SCHEMA_VERSION)
+    );
 
     // Existing v1 data preserved
     const preserved = await db.prepare(`SELECT text FROM messages WHERE uid = '93100'`).first('text');
     expect(preserved).toBe('pre-v2.2 msg');
 
-    // Stage 3 tables & indexes exist
+    // Stage 3 + music_tracks tables & indexes exist
     const indexes = (
       await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name`).all()
     ).results.map((r) => r.name);
     expect(indexes).toContain('idx_visitors_last_seen');
     expect(indexes).toContain('idx_rate_limits_expires');
+    expect(indexes).toContain('idx_music_tracks_order');
+    expect(indexes).toContain('idx_music_tracks_uniq_nonempty');
   });
 
   it('stores visitors in D1 with 0 KV churn, supports lazy single-visitor fallback & one-time KV backfill without deleting KV', async () => {
@@ -9552,4 +9643,1165 @@ describe('Cloudflare D1 Stage 3: visitors, atomic rate_limits, visit_seen & visi
       globalThis.fetch = origFetch;
     }
   });
+});
+
+describe('Pre-release hygiene: unified command menus, dead config removal & statusTone normalization', () => {
+  it('builds consistent command sets across private, group, admin, and supergroup scopes', () => {
+    const basic = buildBotCommandSets({ community: { enableCheckin: false } });
+    expect(basic.privateCommands.map((c) => c.command)).toEqual(['start', 'panel']);
+    expect(basic.groupCommands.map((c) => c.command)).toEqual(['panel']);
+    expect(basic.adminPrivateCommands.map((c) => c.command)).toEqual([
+      'start',
+      'panel',
+      'set',
+      'add',
+      'resetbadge',
+      'cancel',
+    ]);
+    expect(basic.supergroupAdminCommands.map((c) => c.command)).toEqual([
+      'info',
+      'del',
+      'ban',
+      'unban',
+      'trust',
+      'close',
+      'panel',
+    ]);
+
+    const withCheckin = buildBotCommandSets({ community: { enableCheckin: true } });
+    expect(withCheckin.privateCommands.map((c) => c.command)).toContain('checkin');
+    expect(withCheckin.adminPrivateCommands.map((c) => c.command)).toContain('checkin');
+    expect(withCheckin.groupCommands.map((c) => c.command)).toEqual(['panel', 'checkin', 'rank']);
+  });
+
+  it('drops unused default config fields and normalizes profile.statusTone whitelist', async () => {
+    expect(DEFAULT_CONFIG.pmBot).not.toHaveProperty('autoAckEnabled');
+    expect(DEFAULT_CONFIG.probe).not.toHaveProperty('subtitle');
+
+    const kv = createMemoryKV();
+    const env = { TOPIC_MAP: kv };
+
+    const busySaved = await savePanelConfig(env, { profile: { statusTone: 'busy' } });
+    expect(busySaved.profile.statusTone).toBe('busy');
+
+    const awaySaved = await savePanelConfig(env, { profile: { statusTone: 'away' } });
+    expect(awaySaved.profile.statusTone).toBe('away');
+
+    const badSaved = await savePanelConfig(env, { profile: { statusTone: 'purple' } });
+    expect(badSaved.profile.statusTone).toBe('online');
+  });
+});
+
+describe('Awaiting-reply tracking, scene status quick API & pre-PM verification notice', () => {
+  it.each(['kv', 'd1'])('tracks awaitingReply across visitor/admin turns and filters awaiting visitors [%s]', async (mode) => {
+    const kv = createMemoryKV();
+    const env = mode === 'd1' ? { TOPIC_MAP: kv, DB: createD1Shim() } : { TOPIC_MAP: kv };
+
+    await upsertVisitorProfile(env, { id: 88101, first_name: 'Alice' }, { incrementMsg: false });
+
+    // Visitor sends a message -> lastSender = visitor, awaitingReply = true
+    await recordVisitorExchange(
+      env,
+      '88101',
+      { message_id: 1, text: '你好，请问在吗？' },
+      { sender: 'visitor' }
+    );
+    const list1 = await listVisitors(env, { filter: 'awaiting' });
+    expect(list1.stats.awaitingReply).toBe(1);
+    expect(list1.items).toHaveLength(1);
+    expect(list1.items[0].userId).toBe('88101');
+    expect(list1.items[0].awaitingReply).toBe(true);
+    expect(list1.items[0].lastSender).toBe('visitor');
+
+    // Admin replies -> lastSender flips to admin, awaitingReply drops to 0 and overview cache refreshes
+    await recordVisitorExchange(
+      env,
+      '88101',
+      { message_id: 2, text: '在的，请讲！' },
+      { sender: 'admin' }
+    );
+    const overviewAfterReply = await getVisitorOverview(env);
+    expect(overviewAfterReply.stats.awaitingReply).toBe(0);
+    const list2 = await listVisitors(env, { filter: 'awaiting' });
+    expect(list2.items).toHaveLength(0);
+
+    // Visitor messages again -> flips back to awaitingReply = true, then banning clears awaitingReply
+    await recordVisitorExchange(
+      env,
+      '88101',
+      { message_id: 3, text: '还有个问题' },
+      { sender: 'visitor' }
+    );
+    const overviewAgain = await getVisitorOverview(env);
+    expect(overviewAgain.stats.awaitingReply).toBe(1);
+
+    await applyVisitorAction(env, '88101', 'ban');
+    const overviewBanned = await getVisitorOverview(env);
+    expect(overviewBanned.stats.awaitingReply).toBe(0);
+
+    // Legacy pre-v2.1 visitors without explicit `last_sender` must NOT retroactively become `awaitingReply`
+    await upsertVisitorProfile(
+      env,
+      { id: 88102, first_name: 'LegacyVisitor' },
+      { incrementMsg: true, lastPreview: '升级前发的消息' }
+    );
+    const legacyDetail = await getVisitorDetail(env, '88102');
+    expect(legacyDetail.lastSender).toBe('');
+    expect(legacyDetail.awaitingReply).toBe(false);
+
+    await upsertVisitorProfile(
+      env,
+      { id: 88103, first_name: 'LegacyReplied' },
+      { incrementMsg: true, lastPreview: '我：已经处理好了' }
+    );
+    const legacyReplied = await getVisitorDetail(env, '88103');
+    expect(legacyReplied.lastSender).toBe('');
+    expect(legacyReplied.awaitingReply).toBe(false);
+
+    // Explicit `mark_read` clears `awaitingReply` without closing the chat, and a new visitor message re-sets it
+    await upsertVisitorProfile(env, { id: 88104, first_name: 'ReadTest' }, { incrementMsg: false });
+    await recordVisitorExchange(env, '88104', { message_id: 21, text: '你好有空吗' }, { sender: 'visitor' });
+    expect((await getVisitorDetail(env, '88104')).awaitingReply).toBe(true);
+    const readDetail = await applyVisitorAction(env, '88104', 'mark_read');
+    expect(readDetail.awaitingReply).toBe(false);
+    expect(readDetail.lastSender).toBe('read');
+    expect(readDetail.isClosed).toBe(false);
+
+    await recordVisitorExchange(env, '88104', { message_id: 22, text: '再问一个问题' }, { sender: 'visitor' });
+    expect((await getVisitorDetail(env, '88104')).awaitingReply).toBe(true);
+
+    // Batch mark-all-read endpoint clears all awaiting visitors at once
+    const batchEnv = { ...env, BOT_TOKEN: '123456:MARK_READ_TOK', ADMIN_IDS: '9001' };
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const adminInit = await signInitData(
+      { user: JSON.stringify({ id: 9001, first_name: 'Owner' }), auth_date: nowSec },
+      batchEnv.BOT_TOKEN
+    );
+    const markAllRes = await worker.fetch(
+      new Request('https://panel.test/api/admin/visitors/mark-all-read', {
+        method: 'POST',
+        headers: { 'X-Telegram-Init-Data': adminInit },
+      }),
+      batchEnv
+    );
+    expect(markAllRes.status).toBe(200);
+    const markAllBody = await markAllRes.json();
+    expect(markAllBody.updatedCount).toBe(1);
+    const overviewAfterMarkAll = await getVisitorOverview(env);
+    expect(overviewAfterMarkAll.stats.awaitingReply).toBe(0);
+    expect(overviewAfterMarkAll.stats.needsAttention).toBe(0);
+
+    // Owner adding an Emoji reaction in Telegram (DM mode) also clears `awaitingReply`
+    await recordVisitorExchange(env, '88104', { message_id: 23, text: '谢谢大佬！' }, { sender: 'visitor', pmMessageId: 23 });
+    expect((await getVisitorDetail(env, '88104')).awaitingReply).toBe(true);
+    await saveDmMessageMap(batchEnv, 9901, '88104', 23);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: true }), { status: 200 }));
+    try {
+      await handleTelegramUpdate(
+        {
+          message_reaction: {
+            chat: { id: 9001, type: 'private' },
+            message_id: 9901,
+            user: { id: 9001, first_name: 'Owner' },
+            new_reaction: [{ type: 'emoji', emoji: '👍' }],
+          },
+        },
+        batchEnv,
+        'https://panel.test'
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    expect((await getVisitorDetail(env, '88104')).awaitingReply).toBe(false);
+  });
+
+  it('isolates temporary statusAutoReply from permanent pmBot.autoReply across coding -> online round-trip', async () => {
+    const kv = createMemoryKV();
+    const env = {
+      TOPIC_MAP: kv,
+      BOT_TOKEN: '123456:TEST_TOKEN',
+      ADMIN_IDS: '9001',
+      SUPERGROUP_ID: '-100777666',
+    };
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const adminInit = await signInitData(
+      { user: JSON.stringify({ id: 9001, first_name: 'Owner' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+    const guestInit = await signInitData(
+      { user: JSON.stringify({ id: 9002, first_name: 'Guest' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+
+    // Owner already configured a permanent custom auto-reply `X` in Settings
+    await savePanelConfig(env, {
+      pmBot: {
+        autoReplyEnabled: true,
+        autoReplyText: '自定义常驻回执 X',
+        autoReplyCooldownMinutes: 30,
+      },
+    });
+
+    // Non-admin is forbidden
+    const forbidden = await worker.fetch(
+      new Request('https://panel.test/api/admin/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': guestInit },
+        body: JSON.stringify({ statusTone: 'busy', statusText: '写代码中' }),
+      }),
+      env
+    );
+    expect(forbidden.status).toBe(403);
+
+    // Admin switches to coding preset with animated sticker + temporary status auto-reply
+    const okRes = await worker.fetch(
+      new Request('https://panel.test/api/admin/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+        body: JSON.stringify({
+          statusTone: 'busy',
+          statusText: '写代码中',
+          statusSticker: 'sparkle',
+          statusAutoReplyEnabled: true,
+          statusAutoReplyText: '正在写代码，稍后回复～',
+        }),
+      }),
+      env
+    );
+    expect(okRes.status).toBe(200);
+    const body = await okRes.json();
+    expect(body.config.profile.statusTone).toBe('busy');
+    expect(body.config.profile.statusText).toBe('写代码中');
+    expect(body.config.profile.statusSticker).toBe('sparkle');
+    expect(body.adminConfig.pmBot.statusAutoReplyEnabled).toBe(true);
+    expect(body.adminConfig.pmBot.statusAutoReplyText).toBe('正在写代码，稍后回复～');
+    // Permanent Settings auto-reply `X` must remain untouched
+    expect(body.adminConfig.pmBot.autoReplyEnabled).toBe(true);
+    expect(body.adminConfig.pmBot.autoReplyText).toBe('自定义常驻回执 X');
+    expect(body.config.bot.pmVerificationRequired).toBe(true);
+
+    // Invalid statusSticker is sanitized to '', non-string statusText is ignored, and omitted fields are preserved
+    const badRes = await worker.fetch(
+      new Request('https://panel.test/api/admin/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+        body: JSON.stringify({ statusSticker: '../evil.png', statusText: { bogus: 1 } }),
+      }),
+      env
+    );
+    const badBody = await badRes.json();
+    expect(badBody.config.profile.statusSticker).toBe('');
+    expect(badBody.config.profile.statusText).toBe('写代码中');
+    expect(badBody.adminConfig.pmBot.statusAutoReplyEnabled).toBe(true);
+    expect(badBody.adminConfig.pmBot.statusAutoReplyText).toBe('正在写代码，稍后回复～');
+    expect(badBody.adminConfig.pmBot.autoReplyText).toBe('自定义常驻回执 X');
+
+    // Verified visitor 40001 messaging while coding receives temporary scene reply
+    await kv.put('verified:40001', 'emoji:v1');
+    await upsertVisitorProfile(env, { id: 40001, first_name: 'Alice' }, { threadId: 61, incrementMsg: false });
+    await kv.put('thread:61', '40001');
+    await kv.put('verified:40002', 'emoji:v1');
+    await upsertVisitorProfile(env, { id: 40002, first_name: 'Bob' }, { threadId: 62, incrementMsg: false });
+    await kv.put('thread:62', '40002');
+
+    const tgCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const method = String(url).split('/').pop();
+      const reqBody = init?.body ? JSON.parse(init.body) : {};
+      tgCalls.push({ method, body: reqBody });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), { status: 200 });
+    });
+
+    try {
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 11,
+            from: { id: 40001, first_name: 'Alice' },
+            chat: { id: 40001, type: 'private' },
+            text: '你好呀',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      const reply1 = tgCalls.find((c) => c.method === 'sendMessage' && c.body.chat_id === 40001);
+      expect(reply1?.body?.text).toBe('正在写代码，稍后回复～');
+
+      // Switch back to online preset -> temporary scene reply off, permanent `X` still active & restored
+      const onlineRes = await worker.fetch(
+        new Request('https://panel.test/api/admin/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+          body: JSON.stringify({
+            statusTone: 'online',
+            statusText: '在线营业中',
+            statusSticker: '',
+            statusAutoReplyEnabled: false,
+          }),
+        }),
+        env
+      );
+      const onlineBody = await onlineRes.json();
+      expect(onlineBody.adminConfig.pmBot.statusAutoReplyEnabled).toBe(false);
+      expect(onlineBody.adminConfig.pmBot.autoReplyEnabled).toBe(true);
+      expect(onlineBody.adminConfig.pmBot.autoReplyText).toBe('自定义常驻回执 X');
+
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 12,
+            from: { id: 40002, first_name: 'Bob' },
+            chat: { id: 40002, type: 'private' },
+            text: '现在有空吗？',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      const reply2 = tgCalls.find((c) => c.method === 'sendMessage' && c.body.chat_id === 40002);
+      expect(reply2?.body?.text).toBe('自定义常驻回执 X');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe('Zero-command music playlist (PR #28)', () => {
+  it('extracts track metadata, strips audio extensions, and only records public channel links', () => {
+    expect(formatTrackDuration(0)).toBe('');
+    expect(formatTrackDuration(245)).toBe('4:05');
+    expect(formatTrackDuration(3661)).toBe('1:01:01');
+
+    // Bot API 7.0+ forward_origin public channel
+    const fromChannel = extractMusicTrackFromMessage({
+      audio: {
+        file_id: 'CQAC_public_1',
+        file_unique_id: 'uniq_1',
+        title: '晴天',
+        performer: '周杰伦',
+        duration: 269,
+      },
+      forward_origin: {
+        type: 'channel',
+        chat: { id: -100123456, type: 'channel', username: 'suisuiniann', title: 'Rose Music' },
+        message_id: 650,
+      },
+    });
+    expect(fromChannel).toEqual({
+      fileId: 'CQAC_public_1',
+      fileUniqueId: 'uniq_1',
+      title: '晴天',
+      performer: '周杰伦',
+      duration: 269,
+      sourceUrl: 'https://t.me/suisuiniann/650',
+      sourceTitle: 'Rose Music',
+    });
+
+    // Legacy forward_from_chat + fallback to file_name without extension
+    const fromLegacy = extractMusicTrackFromMessage({
+      audio: {
+        file_id: 'CQAC_legacy_2',
+        file_unique_id: 'uniq_2',
+        file_name: '夜曲.flac',
+        duration: 226,
+      },
+      forward_from_chat: { type: 'channel', username: 'rose_fm', title: 'Rose FM' },
+      forward_from_message_id: 88,
+    });
+    expect(fromLegacy.title).toBe('夜曲');
+    expect(fromLegacy.sourceUrl).toBe('https://t.me/rose_fm/88');
+
+    // Private channel (no username) & music bot forward must NOT leak link
+    const fromPrivateChannel = extractMusicTrackFromMessage({
+      audio: { file_id: 'CQAC_priv_3', file_unique_id: 'uniq_3' },
+      forward_origin: {
+        type: 'channel',
+        chat: { id: -100999, type: 'channel', title: 'Private Vault' },
+        message_id: 12,
+      },
+    });
+    expect(fromPrivateChannel.title).toBe('未命名音频');
+    expect(fromPrivateChannel.sourceUrl).toBe('');
+    expect(fromPrivateChannel.sourceTitle).toBe('');
+
+    // Voice note & document are ignored
+    expect(extractMusicTrackFromMessage({ voice: { file_id: 'AwAC_voice' } })).toBeNull();
+    expect(extractMusicTrackFromMessage({ document: { file_id: 'BQAC_doc' } })).toBeNull();
+
+    // Source URL sanitizer blocks private t.me/c/ and non-Telegram URLs
+    expect(normalizeMusicSourceUrl('https://t.me/c/123456/78')).toBe('');
+    expect(normalizeMusicSourceUrl('https://evil.example/song/1')).toBe('');
+    expect(normalizeMusicSourceUrl('https://t.me/suisuiniann/662')).toBe('https://t.me/suisuiniann/662');
+  });
+
+  it('captures admin forwarded audio with dedupe, cap, quick-remove callback, and guards against accidental triggers', async () => {
+    const kv = createMemoryKV();
+    const env = {
+      BOT_TOKEN: '123456:TEST_TOKEN',
+      BOT_USERNAME: 'RoseTestBot',
+      ADMIN_IDS: '99999',
+      TOPIC_MAP: kv,
+    };
+
+    const tgCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const method = String(url).split('/').pop();
+      const body = init?.body ? JSON.parse(init.body) : {};
+      tgCalls.push({ method, body });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 500 + tgCalls.length } }), {
+        status: 200,
+      });
+    });
+
+    try {
+      // 1. Admin forwards public channel audio in private chat -> captured
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 10,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            audio: {
+              file_id: 'AUDIO_FILE_A',
+              file_unique_id: 'UNIQ_A',
+              title: '七里香',
+              performer: '周杰伦',
+              duration: 299,
+            },
+            forward_origin: {
+              type: 'channel',
+              chat: { id: -1001, type: 'channel', username: 'suisuiniann', title: 'Rose' },
+              message_id: 700,
+            },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+
+      let cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks).toHaveLength(1);
+      expect(cfg.music.tracks[0].title).toBe('七里香');
+      expect(cfg.music.tracks[0].fileId).toBe('AUDIO_FILE_A');
+      expect(cfg.music.tracks[0].sourceUrl).toBe('https://t.me/suisuiniann/700');
+      const trackAId = cfg.music.tracks[0].id;
+      const receipt = tgCalls.find((c) => c.method === 'sendMessage' && c.body.chat_id === 99999);
+      expect(receipt?.body?.text).toContain('已加入面板歌单');
+      expect(receipt?.body?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data).toBe(`mus:rm:${trackAId}`);
+
+      // 2. Guard: Admin replying to a visitor DM push with audio sends to visitor, NOT playlist
+      await saveDmMessageMap(env, 888, '33333');
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 11,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            reply_to_message: { message_id: 888 },
+            audio: { file_id: 'AUDIO_FOR_VISITOR', file_unique_id: 'UNIQ_V', title: '私发曲' },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks).toHaveLength(1);
+      expect(tgCalls.some((c) => c.method === 'copyMessage' && c.body.chat_id === 33333)).toBe(true);
+
+      // 3. Guard: Admin voice note, slash-command caption, or active /set session must NOT capture
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 12,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            voice: { file_id: 'VOICE_ONLY', duration: 5 },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 13,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            caption: '/ignoreme',
+            audio: { file_id: 'AUDIO_WITH_CMD', file_unique_id: 'UNIQ_CMD', title: '指令音频' },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      await kv.put('await_badge:99999', '1');
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 14,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            audio: { file_id: 'AUDIO_IN_SET', file_unique_id: 'UNIQ_SET', title: '录入态音频' },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      await kv.delete('await_badge:99999');
+
+      // 4. Guard: Non-admin visitor sending audio never enters playlist
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 15,
+            from: { id: 44444, first_name: 'Guest' },
+            chat: { id: 44444, type: 'private' },
+            audio: { file_id: 'AUDIO_GUEST', file_unique_id: 'UNIQ_G', title: '访客音频' },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+
+      cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks).toHaveLength(1);
+
+      // 5. Add second track, rename Track A, then re-forward Track A -> deduped & bumped to top while preserving custom title
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 16,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            audio: { file_id: 'AUDIO_FILE_B', file_unique_id: 'UNIQ_B', title: '晴天', performer: '周杰伦', duration: 269 },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks.map((t) => t.title)).toEqual(['晴天', '七里香']);
+
+      await savePanelConfig(env, {
+        music: {
+          tracks: cfg.music.tracks.map((t) => (t.id === trackAId ? { id: t.id, title: '七里香 (Live)' } : { id: t.id })),
+        },
+      });
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 17,
+            from: { id: 99999, first_name: 'Owner' },
+            chat: { id: 99999, type: 'private' },
+            audio: { file_id: 'AUDIO_FILE_A_NEW', file_unique_id: 'UNIQ_A', title: '七里香', performer: '周杰伦', duration: 299 },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks).toHaveLength(2);
+      expect(cfg.music.tracks[0].id).toBe(trackAId);
+      expect(cfg.music.tracks[0].title).toBe('七里香 (Live)');
+      expect(cfg.music.tracks[0].fileId).toBe('AUDIO_FILE_A_NEW');
+      expect(cfg.music.tracks[0].sourceUrl).toBe('https://t.me/suisuiniann/700');
+
+      // 6. Non-admin cannot click mus:rm callback; admin click removes track
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          callback_query: {
+            id: 'cq-guest',
+            from: { id: 44444, first_name: 'Guest' },
+            message: { message_id: 501, chat: { id: 99999, type: 'private' } },
+            data: `mus:rm:${trackAId}`,
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect((await loadPanelConfig(env)).music.tracks).toHaveLength(2);
+
+      await handleTelegramUpdate(
+        {
+          callback_query: {
+            id: 'cq-admin',
+            from: { id: 99999, first_name: 'Owner' },
+            message: { message_id: 501, chat: { id: 99999, type: 'private' } },
+            data: `mus:rm:${trackAId}`,
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      cfg = await loadPanelConfig(env);
+      expect(cfg.music.tracks).toHaveLength(1);
+      expect(cfg.music.tracks[0].title).toBe('晴天');
+      expect(tgCalls.some((c) => c.method === 'editMessageText' && c.body.text.includes('已从面板歌单移出'))).toBe(true);
+
+      // 7. Max cap enforcement (MAX_MUSIC_TRACKS = 20)
+      const bulk = Array.from({ length: MAX_MUSIC_TRACKS + 3 }, (_, idx) => ({
+        id: `trk${String(idx).padStart(5, '0')}`,
+        fileId: `FID_${idx}`,
+        fileUniqueId: `UID_${idx}`,
+        title: `Song ${idx}`,
+      }));
+      const normalized = normalizeMusic(DEFAULT_MUSIC, { tracks: bulk });
+      expect(normalized.tracks).toHaveLength(MAX_MUSIC_TRACKS);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('strips fileId from public/admin configs, preserves server fileId on admin reorder/edit, and blocks forged tracks', async () => {
+    const kv = createMemoryKV();
+    const env = {
+      BOT_TOKEN: '123456:TEST_TOKEN',
+      BOT_USERNAME: 'RoseTestBot',
+      ADMIN_IDS: '99999',
+      TOPIC_MAP: kv,
+    };
+
+    await savePanelConfig(env, {
+      music: {
+        enabled: true,
+        title: '深夜歌单',
+        tracks: [
+          {
+            id: 'songaaa1',
+            fileId: 'SECRET_TG_FID_1',
+            fileUniqueId: 'SECRET_UNIQ_1',
+            title: '第一首',
+            performer: '歌手A',
+            duration: 200,
+            sourceUrl: 'https://t.me/suisuiniann/100',
+            sourceTitle: 'Rose',
+          },
+          {
+            id: 'songbbb2',
+            fileId: 'SECRET_TG_FID_2',
+            fileUniqueId: 'SECRET_UNIQ_2',
+            title: '第二首',
+            performer: '歌手B',
+            duration: 180,
+          },
+        ],
+      },
+    });
+
+    const cfg = await loadPanelConfig(env);
+    const pubGuest = sanitizePublicConfig(cfg, env, false, 'https://panel.test');
+    expect(pubGuest.music.title).toBe('深夜歌单');
+    expect(pubGuest.music.tracks).toHaveLength(2);
+    expect(pubGuest.music.tracks[0].fileId).toBeUndefined();
+    expect(pubGuest.music.tracks[0].fileUniqueId).toBeUndefined();
+
+    const adminSanitized = sanitizeAdminConfig(cfg, env);
+    expect(adminSanitized.music.tracks[0].fileId).toBeUndefined();
+    expect(adminSanitized.music.tracks[0].fileUniqueId).toBeUndefined();
+
+    // Admin reorders, renames, and attempts to inject a forged track + spoofed sourceUrl via PUT /api/admin/config
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const adminInit = await signInitData(
+      { user: JSON.stringify({ id: 99999, first_name: 'Owner' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+    const putRes = await worker.fetch(
+      new Request('https://panel.test/api/admin/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+        body: JSON.stringify({
+          music: {
+            enabled: false,
+            title: '我的收藏',
+            tracks: [
+              { id: 'songbbb2', title: '第二首（改名）', performer: '新歌手B' },
+              {
+                id: 'songaaa1',
+                title: '第一首',
+                performer: '歌手A',
+                fileId: 'HIJACKED_FID',
+                sourceUrl: 'https://t.me/evil/999',
+              },
+              { id: 'forged99', fileId: 'STOLEN_FID', title: '伪造歌曲' },
+            ],
+          },
+        }),
+      }),
+      env
+    );
+    expect(putRes.status).toBe(200);
+    const putBody = await putRes.json();
+    expect(putBody.adminConfig.music.tracks.map((t) => t.id)).toEqual(['songbbb2', 'songaaa1']);
+    expect(putBody.adminConfig.music.tracks[0].title).toBe('第二首（改名）');
+    expect(putBody.adminConfig.music.tracks[1].sourceUrl).toBe('https://t.me/suisuiniann/100');
+
+    // Stored server config still holds original fileIds and dropped forged track
+    const persisted = await loadPanelConfig(env);
+    expect(persisted.music.enabled).toBe(false);
+    expect(persisted.music.tracks).toHaveLength(2);
+    expect(persisted.music.tracks[0].fileId).toBe('SECRET_TG_FID_2');
+    expect(persisted.music.tracks[1].fileId).toBe('SECRET_TG_FID_1');
+    expect(persisted.music.tracks[1].sourceUrl).toBe('https://t.me/suisuiniann/100');
+
+    // When disabled, non-admin public config hides tracks completely
+    const hiddenPub = sanitizePublicConfig(persisted, env, false, 'https://panel.test');
+    expect(hiddenPub.music).toEqual({ enabled: false, title: '', tracks: [] });
+  });
+
+  it('delivers audio via POST /api/music/play, falls back to /start song_<id> on 403, enforces limits, and never bypasses PM verification', async () => {
+    const kv = createMemoryKV();
+    const env = {
+      BOT_TOKEN: '123456:TEST_TOKEN',
+      BOT_USERNAME: 'RoseTestBot',
+      ADMIN_IDS: '99999',
+      SUPERGROUP_ID: '-100555666',
+      TOPIC_MAP: kv,
+    };
+
+    await savePanelConfig(env, {
+      music: {
+        enabled: true,
+        title: '最近在听',
+        tracks: [
+          {
+            id: 'play1234',
+            fileId: 'TG_AUDIO_PLAY_1',
+            fileUniqueId: 'UNIQ_PLAY_1',
+            title: '稻香',
+            performer: '周杰伦',
+            duration: 223,
+            sourceUrl: 'https://t.me/suisuiniann/655',
+            sourceTitle: 'Rose',
+          },
+        ],
+      },
+    });
+
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const guestInit = await signInitData(
+      { user: JSON.stringify({ id: 55001, first_name: 'Listener' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+    const coldGuestInit = await signInitData(
+      { user: JSON.stringify({ id: 55002, first_name: 'NewVisitor' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+    const bannedGuestInit = await signInitData(
+      { user: JSON.stringify({ id: 55003, first_name: 'Banned' }), auth_date: nowSec },
+      env.BOT_TOKEN
+    );
+    await kv.put('banned:55003', '1');
+
+    const tgCalls = [];
+    let sendMode = 'ok';
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, init) => {
+      if (String(url).includes('api.cas.chat')) {
+        return new Response(JSON.stringify({ ok: false }), { status: 200 });
+      }
+      const method = String(url).split('/').pop();
+      const body = init?.body ? JSON.parse(init.body) : {};
+      tgCalls.push({ method, body });
+      if (method === 'sendAudio') {
+        if (sendMode === '403') {
+          return new Response(
+            JSON.stringify({ ok: false, error_code: 403, description: "Forbidden: bot can't initiate conversation with a user" }),
+            { status: 403 }
+          );
+        }
+        if (sendMode === '400') {
+          return new Response(
+            JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: wrong file identifier' }),
+            { status: 400 }
+          );
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 900 + tgCalls.length } }), {
+        status: 200,
+      });
+    });
+
+    try {
+      // 1. Happy path: POST /api/music/play sends audio with server fileId & channel button
+      const res1 = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': guestInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(res1.status).toBe(200);
+      const body1 = await res1.json();
+      expect(body1.delivered).toBe(true);
+      const audioCall = tgCalls.find((c) => c.method === 'sendAudio' && c.body.chat_id === 55001);
+      expect(audioCall?.body?.audio).toBe('TG_AUDIO_PLAY_1');
+      expect(audioCall?.body?.reply_markup?.inline_keyboard?.[0]?.[0]?.url).toBe('https://t.me/suisuiniann/655');
+
+      // 2. Cold visitor (403) -> deep-link fallback `/start song_<id>`
+      sendMode = '403';
+      const res403 = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': coldGuestInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(res403.status).toBe(200);
+      const body403 = await res403.json();
+      expect(body403.delivered).toBe(false);
+      expect(body403.needsDeepLink).toBe(true);
+      expect(body403.deepLink).toBe('https://t.me/RoseTestBot?start=song_play1234');
+
+      // 3. Invalid file_id (400) -> 502 with sourceUrl fallback
+      sendMode = '400';
+      const res400 = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': guestInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(res400.status).toBe(502);
+      const body400 = await res400.json();
+      expect(body400.sourceUrl).toBe('https://t.me/suisuiniann/655');
+
+      // 4. Banned user rejected with 403
+      sendMode = 'ok';
+      const resBanned = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': bannedGuestInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(resBanned.status).toBe(403);
+
+      // 5. Cold visitor clicks `/start song_play1234` -> receives audio directly without topic/verification;
+      //    subsequent text message STILL requires normal PM verification
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 21,
+            from: { id: 55002, first_name: 'NewVisitor' },
+            chat: { id: 55002, type: 'private' },
+            text: '/start song_play1234',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect(tgCalls.some((c) => c.method === 'sendAudio' && c.body.chat_id === 55002 && c.body.audio === 'TG_AUDIO_PLAY_1')).toBe(true);
+      expect(tgCalls.some((c) => c.method === 'createForumTopic')).toBe(false);
+      expect(await kv.get('verified:55002')).toBeNull();
+
+      // Missing track via /start song_<missing> replies politely
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 22,
+            from: { id: 55002, first_name: 'NewVisitor' },
+            chat: { id: 55002, type: 'private' },
+            text: '/start song_deadbeef',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect(tgCalls.some((c) => c.method === 'sendMessage' && c.body.text.includes('已从歌单下架'))).toBe(true);
+
+      // Subsequent normal PM from same unverified user still hits verification challenge
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 23,
+            from: { id: 55002, first_name: 'NewVisitor' },
+            chat: { id: 55002, type: 'private' },
+            text: '你好想加个友链',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect(tgCalls.some((c) => c.method === 'createForumTopic')).toBe(false);
+      expect(tgCalls.some((c) => c.method === 'sendMessage' && /验证/.test(c.body.text || ''))).toBe(true);
+
+      // 6. Per-user rate limit (6/min -> 7th returns 429)
+      let rateRes;
+      for (let i = 0; i < 7; i += 1) {
+        rateRes = await sendMusicTrackToUser(env, 'https://panel.test', '55099', 'play1234');
+      }
+      expect(rateRes.ok).toBe(false);
+      expect(rateRes.status).toBe(429);
+      expect(rateRes.rateLimited).toBe(true);
+
+      // 7. Banned user sending `/start song_<id>` receives zero messages
+      tgCalls.length = 0;
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 24,
+            from: { id: 55003, first_name: 'Banned' },
+            chat: { id: 55003, type: 'private' },
+            text: '/start song_play1234',
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect(tgCalls).toHaveLength(0);
+
+      // 8. When music.enabled === false, non-admin gets 404 while admin can still test-play
+      await savePanelConfig(env, { music: { enabled: false } });
+      const adminInit = await signInitData(
+        { user: JSON.stringify({ id: 99999, first_name: 'Owner' }), auth_date: nowSec },
+        env.BOT_TOKEN
+      );
+      const guestDisabledRes = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': guestInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(guestDisabledRes.status).toBe(404);
+
+      const adminDisabledRes = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        env
+      );
+      expect(adminDisabledRes.status).toBe(200);
+      expect((await adminDisabledRes.json()).delivered).toBe(true);
+
+      // 9. Anonymous preview POST /api/music/play (no initData, DEV_PREVIEW) returns needsDeepLink
+      await savePanelConfig(env, { music: { enabled: true } });
+      const anonEnv = { ...env, BOT_TOKEN: '', DEV_PREVIEW: 'true' };
+      const anonRes = await worker.fetch(
+        new Request('https://panel.test/api/music/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 'play1234' }),
+        }),
+        anonEnv
+      );
+      expect(anonRes.status).toBe(200);
+      const anonBody = await anonRes.json();
+      expect(anonBody.needsDeepLink).toBe(true);
+      expect(anonBody.deepLink).toBe('https://t.me/RoseTestBot?start=song_play1234');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it.each(['kv', 'd1'])(
+    'preserves concurrent multi-select forwarded songs and songs forwarded while Settings is open [%s]',
+    async (mode) => {
+      const kv = createMemoryKV();
+      const env = {
+        BOT_TOKEN: '123456:TEST_TOKEN',
+        BOT_USERNAME: 'RoseTestBot',
+        ADMIN_IDS: '99999,88888',
+        TOPIC_MAP: kv,
+        ...(mode === 'd1' ? { DB: createD1Shim() } : {}),
+      };
+
+      const tgCalls = [];
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (url, init) => {
+        const method = String(url).split('/').pop();
+        const body = init?.body ? JSON.parse(init.body) : {};
+        tgCalls.push({ method, body });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 700 + tgCalls.length } }), {
+          status: 200,
+        });
+      });
+
+      try {
+        // P1-2: Multi-select concurrent forward of 3 songs preserves all 3 tracks
+        await Promise.all([
+          handleTelegramUpdate(
+            {
+              message: {
+                message_id: 31,
+                from: { id: 99999, first_name: 'Owner' },
+                chat: { id: 99999, type: 'private' },
+                audio: { file_id: 'CONC_F1', file_unique_id: 'CONC_U1', title: '并发曲1', duration: 180 },
+              },
+            },
+            env,
+            'https://panel.test'
+          ),
+          handleTelegramUpdate(
+            {
+              message: {
+                message_id: 32,
+                from: { id: 99999, first_name: 'Owner' },
+                chat: { id: 99999, type: 'private' },
+                audio: { file_id: 'CONC_F2', file_unique_id: 'CONC_U2', title: '并发曲2', duration: 190 },
+              },
+            },
+            env,
+            'https://panel.test'
+          ),
+          handleTelegramUpdate(
+            {
+              message: {
+                message_id: 33,
+                from: { id: 99999, first_name: 'Owner' },
+                chat: { id: 99999, type: 'private' },
+                audio: { file_id: 'CONC_F3', file_unique_id: 'CONC_U3', title: '并发曲3', duration: 200 },
+              },
+            },
+            env,
+            'https://panel.test'
+          ),
+        ]);
+
+        let cfg = await loadPanelConfig(env);
+        expect(cfg.music.tracks).toHaveLength(3);
+        expect(new Set(cfg.music.tracks.map((t) => t.title))).toEqual(new Set(['并发曲1', '并发曲2', '并发曲3']));
+
+        // P2-1: Co-admin (88888) in DM mode cannot add to owner playlist or click mus:rm
+        tgCalls.length = 0;
+        const firstTrackId = cfg.music.tracks[0].id;
+        await handleTelegramUpdate(
+          {
+            message: {
+              message_id: 34,
+              from: { id: 88888, first_name: 'CoAdmin' },
+              chat: { id: 88888, type: 'private' },
+              audio: { file_id: 'COADMIN_F', file_unique_id: 'COADMIN_U', title: '协管误发' },
+            },
+          },
+          env,
+          'https://panel.test'
+        );
+        expect((await loadPanelConfig(env)).music.tracks).toHaveLength(3);
+        expect(tgCalls.some((c) => c.method === 'sendMessage' && c.body.chat_id === 88888 && c.body.text.includes('只有主人'))).toBe(true);
+
+        await handleTelegramUpdate(
+          {
+            callback_query: {
+              id: 'cq-coadmin',
+              from: { id: 88888, first_name: 'CoAdmin' },
+              message: { message_id: 701, chat: { id: 99999, type: 'private' } },
+              data: `mus:rm:${firstTrackId}`,
+            },
+          },
+          env,
+          'https://panel.test'
+        );
+        expect((await loadPanelConfig(env)).music.tracks).toHaveLength(3);
+
+        // P2-6: `/add` question step takes priority over audio capture
+        await kv.put(
+          'await_verify_quiz:99999',
+          JSON.stringify({ step: 'question', sticker: { fileId: 'STK_1', format: 'webp' } })
+        );
+        await handleTelegramUpdate(
+          {
+            message: {
+              message_id: 35,
+              from: { id: 99999, first_name: 'Owner' },
+              chat: { id: 99999, type: 'private' },
+              audio: { file_id: 'AUDIO_IN_QUIZ_Q', file_unique_id: 'UNIQ_QUIZ_Q', title: '猜题阶段音频' },
+            },
+          },
+          env,
+          'https://panel.test'
+        );
+        await kv.delete('await_verify_quiz:99999');
+        expect((await loadPanelConfig(env)).music.tracks).toHaveLength(3);
+
+        // P1-1: Admin opens Settings (snapshotAt), forwards Song 4 while Settings is open, then saves:
+        //   (a) unrelated settings with `music.tracks` omitted -> Song 4 preserved
+        //   (b) stale track edit (deleting one old track) with `baseAt: snapshotAt` -> deleted old track gone, Song 4 preserved!
+        const adminSnapshot = sanitizeAdminConfig(await loadPanelConfig(env), env);
+        const snapshotAt = adminSnapshot.music.snapshotAt;
+        // Ensure new track addedAt is strictly greater than snapshotAt
+        await new Promise((r) => setTimeout(r, 10));
+        await handleTelegramUpdate(
+          {
+            message: {
+              message_id: 36,
+              from: { id: 99999, first_name: 'Owner' },
+              chat: { id: 99999, type: 'private' },
+              audio: { file_id: 'LATE_F4', file_unique_id: 'LATE_U4', title: '设置期间新转的歌', duration: 210 },
+            },
+          },
+          env,
+          'https://panel.test'
+        );
+
+        const nowSec = String(Math.floor(Date.now() / 1000));
+        const adminInit = await signInitData(
+          { user: JSON.stringify({ id: 99999, first_name: 'Owner' }), auth_date: nowSec },
+          env.BOT_TOKEN
+        );
+
+        // (a) Save unrelated profile edit (tracks omitted from music)
+        const resA = await worker.fetch(
+          new Request('https://panel.test/api/admin/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+            body: JSON.stringify({
+              profile: { tagline: '更新简介不丢歌' },
+              music: { enabled: true, title: '我的音乐角' },
+            }),
+          }),
+          env
+        );
+        expect(resA.status).toBe(200);
+        cfg = await loadPanelConfig(env);
+        expect(cfg.music.tracks).toHaveLength(4);
+        expect(cfg.music.tracks[0].title).toBe('设置期间新转的歌');
+
+        // (b) Save stale track list (removing 1 old track from original 3) with `baseAt: snapshotAt`
+        const keptTwoOld = adminSnapshot.music.tracks.slice(0, 2).map((t) => ({
+          id: t.id,
+          title: t.title,
+          performer: t.performer,
+        }));
+        const resB = await worker.fetch(
+          new Request('https://panel.test/api/admin/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': adminInit },
+            body: JSON.stringify({
+              music: {
+                enabled: true,
+                title: '我的音乐角',
+                baseAt: snapshotAt,
+                tracks: keptTwoOld,
+              },
+            }),
+          }),
+          env
+        );
+        expect(resB.status).toBe(200);
+        cfg = await loadPanelConfig(env);
+        expect(cfg.music.tracks).toHaveLength(3);
+        expect(cfg.music.tracks[0].title).toBe('设置期间新转的歌');
+        expect(cfg.music.tracks.slice(1).map((t) => t.id)).toEqual(keptTwoOld.map((t) => t.id));
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    }
+  );
 });

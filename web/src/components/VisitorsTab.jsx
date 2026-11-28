@@ -103,7 +103,15 @@ export default function VisitorsTab({
   onToast,
 }) {
   const [visitors, setVisitors] = useState([]);
-  const [stats, setStats] = useState({ total: 0, active: 0, trusted: 0, banned: 0, closed: 0, pendingReview: 0 });
+  const [stats, setStats] = useState({
+    total: 0,
+    active: 0,
+    trusted: 0,
+    banned: 0,
+    closed: 0,
+    pendingReview: 0,
+    awaitingReply: 0,
+  });
   const [sourceStats, setSourceStats] = useState([]);
   const [visitStats, setVisitStats] = useState(initialVisitStats);
   const [blockedSpamCount, setBlockedSpamCount] = useState(initialBlockedSpamCount);
@@ -175,6 +183,10 @@ export default function VisitorsTab({
   const historyInFlightRef = useRef(0);
   const hasNewerRef = useRef(false);
   const historyStateRef = useRef(EMPTY_HISTORY);
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  const markedReadSigRef = useRef(new Set());
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const scrollIntentRef = useRef({ type: 'none' });
   const highlightTimerRef = useRef(null);
 
@@ -238,6 +250,7 @@ export default function VisitorsTab({
       onStatsSync?.({
         visitorSummary: res.stats || null,
         pendingReviewCount: Number(res.stats?.pendingReview || 0),
+        awaitingReplyCount: Number(res.stats?.awaitingReply || 0),
         blockedSpamCount: typeof res.blockedSpamCount === 'number' ? res.blockedSpamCount : undefined,
         blockedToday: typeof res.blockedToday === 'number' ? res.blockedToday : undefined,
       });
@@ -735,6 +748,79 @@ export default function VisitorsTab({
     };
   }, [drawerView, activeVisitor?.userId, historyData.hasNewer]);
 
+  // Auto-clear `awaitingReply` as soon as the owner opens and views the visitor's latest messages in chat.
+  useEffect(() => {
+    if (drawerView !== 'chat' || !activeVisitor?.userId || !activeVisitor.awaitingReply || historyData.hasNewer) {
+      return;
+    }
+    const uid = String(activeVisitor.userId);
+    const sig = `${uid}:${activeVisitor.last_seen_at || ''}`;
+    if (markedReadSigRef.current.has(sig)) return;
+    markedReadSigRef.current.add(sig);
+
+    const hasPendingReview = (activeVisitor.pendingReview?.length || 0) > 0;
+    apiRequest(`/api/admin/visitors/${encodeURIComponent(uid)}/action`, {
+      method: 'POST',
+      body: { action: 'mark_read' },
+    })
+      .then((res) => {
+        const updatedVisitor = res?.visitor;
+        setActiveVisitor((prev) =>
+          prev && String(prev.userId) === uid
+            ? { ...(updatedVisitor || prev), awaitingReply: false, lastSender: 'read' }
+            : prev
+        );
+        setVisitors((prev) =>
+          prev.map((v) =>
+            String(v.userId) === uid ? { ...v, awaitingReply: false, lastSender: 'read' } : v
+          )
+        );
+        const curStats = statsRef.current || {};
+        const nextAwaiting = Math.max(0, Number(curStats.awaitingReply || 0) - 1);
+        const curNeeds = Number(curStats.needsAttention ?? curStats.awaitingReply ?? 0);
+        const nextNeeds = hasPendingReview
+          ? curNeeds
+          : Math.max(Number(curStats.pendingReview || 0), Math.max(0, curNeeds - 1));
+        const nextStats = {
+          ...curStats,
+          awaitingReply: nextAwaiting,
+          needsAttention: nextNeeds,
+        };
+        setStats(nextStats);
+        onStatsSync?.({
+          visitorSummary: nextStats,
+          pendingReviewCount: Number(nextStats.pendingReview || 0),
+          awaitingReplyCount: nextAwaiting,
+        });
+      })
+      .catch(() => {
+        markedReadSigRef.current.delete(sig);
+      });
+  }, [
+    drawerView,
+    activeVisitor?.userId,
+    activeVisitor?.awaitingReply,
+    activeVisitor?.last_seen_at,
+    activeVisitor?.pendingReview?.length,
+    historyData.hasNewer,
+  ]);
+
+  const handleMarkAllRead = async () => {
+    if (markingAllRead) return;
+    try {
+      setMarkingAllRead(true);
+      haptic('light');
+      const res = await apiRequest('/api/admin/visitors/mark-all-read', { method: 'POST' });
+      const count = Number(res?.updatedCount || 0);
+      await loadList(search, filter);
+      onToast(count > 0 ? `✅ 已将 ${count} 位访客标为已读` : '✅ 当前没有待回复消息');
+    } catch (err) {
+      onToast(err.message || '标为已读失败');
+    } finally {
+      setMarkingAllRead(false);
+    }
+  };
+
   const sendReplyRequest = async (pending) => {
     const { uid, text, photo, localId } = pending;
     try {
@@ -992,52 +1078,45 @@ export default function VisitorsTab({
 
   return (
     <>
-      <div className="owner-stat-grid" style={{ marginBottom: 12 }}>
-        <div className="owner-stat-tile rose" style={{ cursor: 'default' }}>
-          <div className="owner-stat-label">
-            <ShieldCheck size={13} /> 已拦截广告
-          </div>
-          <div className="owner-stat-value">
-            <span className="owner-stat-num">{blockedSpamCount || 0}</span>
-            <span className="owner-stat-unit">次（累计）</span>
-          </div>
-          <div className="owner-stat-sub">今日拦截 {blockedToday || 0} 次</div>
+      <div className="card visitor-summary-card">
+        <div className="visitor-summary-row">
+          <button
+            type="button"
+            className={`visitor-summary-pill ${stats.awaitingReply > 0 ? 'accent' : ''}`}
+            onClick={() => {
+              haptic('light');
+              setSearchMode('visitors');
+              setFilter(stats.awaitingReply > 0 ? 'awaiting' : 'all');
+            }}
+          >
+            <MessageSquare size={12} />
+            <span>待回复 {stats.awaitingReply || 0}</span>
+          </button>
+          <span className="visitor-summary-pill">
+            <Users size={12} />
+            <span>活跃 {stats.active || 0} · 信任 {stats.trusted || 0}</span>
+          </span>
+          <span className="visitor-summary-pill">
+            <ShieldCheck size={12} />
+            <span>拦截 {blockedToday || 0}/{blockedSpamCount || 0}</span>
+          </span>
         </div>
 
-        <div className="owner-stat-tile" style={{ cursor: 'default' }}>
-          <div className="owner-stat-label">
-            <Users size={13} /> 活跃访客
+        {(visitStats || sourceStats.length > 0) && (
+          <div className="visitor-summary-sub">
+            {visitStats && typeof visitStats.thisMonth === 'number' && (
+              <span>
+                本月名片访客 <b>{visitStats.thisMonth}</b>（上月 {visitStats.lastMonth ?? 0}）
+              </span>
+            )}
+            {sourceStats.length > 0 && (
+              <span>
+                来源：{sourceStats.map((s) => `${s.label} ${s.count}`).join(' · ')}
+              </span>
+            )}
           </div>
-          <div className="owner-stat-value">
-            <span className="owner-stat-num">{stats.active || 0}</span>
-            <span className="owner-stat-unit">位</span>
-          </div>
-          <div className="owner-stat-sub">
-            信任 {stats.trusted || 0} · 封禁 {stats.banned || 0}
-          </div>
-        </div>
+        )}
       </div>
-
-      {(visitStats || sourceStats.length > 0) && (
-        <div className="card visitor-insight-bar">
-          {visitStats && typeof visitStats.thisMonth === 'number' && (
-            <div className="visitor-insight-line">
-              <span className="visitor-insight-label">名片访问</span>
-              <span className="visitor-insight-val">
-                本月访客 {visitStats.thisMonth} 人（上月 {visitStats.lastMonth ?? 0} 人）
-              </span>
-            </div>
-          )}
-          {sourceStats.length > 0 && (
-            <div className="visitor-insight-line">
-              <span className="visitor-insight-label">来源统计</span>
-              <span className="visitor-insight-val">
-                {sourceStats.map((s) => `${s.label} ${s.count}`).join(' · ')}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
 
       {d1Bound && (
         <div className="search-mode-bar" role="tablist" aria-label="访客视图切换">
@@ -1360,8 +1439,8 @@ export default function VisitorsTab({
           <div className="chip-row">
             {[
               { id: 'all', label: `全部 ${stats.total}` },
-              { id: 'pending', label: '待审核', count: stats.pendingReview || 0, isPending: true },
-              { id: 'active', label: `活跃 ${stats.active}` },
+              { id: 'awaiting', label: '待回复', count: stats.awaitingReply || 0, hasBadge: true, isAlert: false },
+              { id: 'pending', label: '待审核', count: stats.pendingReview || 0, hasBadge: true, isAlert: true },
               { id: 'trusted', label: `信任 ${stats.trusted}` },
               { id: 'banned', label: `已拉黑 ${stats.banned}` },
               { id: 'closed', label: `已结单 ${stats.closed}` },
@@ -1369,18 +1448,44 @@ export default function VisitorsTab({
               <button
                 key={item.id}
                 className={`chip ${filter === item.id ? 'active' : ''}`}
-                style={item.isPending ? { display: 'inline-flex', alignItems: 'center', gap: 5 } : undefined}
+                style={item.hasBadge ? { display: 'inline-flex', alignItems: 'center', gap: 5 } : undefined}
                 onClick={() => setFilter(item.id)}
               >
                 <span>{item.label}</span>
-                {item.isPending && (
-                  <span className={`chip-badge ${item.count > 0 ? 'alert' : ''}`}>
+                {item.hasBadge && (
+                  <span className={`chip-badge ${item.isAlert && item.count > 0 ? 'alert' : ''}`}>
                     {item.count}
                   </span>
                 )}
               </button>
             ))}
           </div>
+
+          {filter === 'awaiting' && stats.awaitingReply > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                marginBottom: 8,
+                padding: '0 2px',
+              }}
+            >
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                点开「聊过」查看消息会自动消掉待回复
+              </span>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                style={{ flexShrink: 0 }}
+                disabled={markingAllRead}
+                onClick={handleMarkAllRead}
+              >
+                <CheckCircle2 size={13} /> {markingAllRead ? '处理中…' : '全部标为已读'}
+              </button>
+            </div>
+          )}
 
           {loading ? (
             <div className="card empty-state">
@@ -1419,6 +1524,11 @@ export default function VisitorsTab({
                         <span className={`pill ${meta.tone}`} style={{ padding: '2px 8px', fontSize: 11 }}>
                           {meta.label}
                         </span>
+                        {v.awaitingReply && (
+                          <span className="pill rose" style={{ padding: '2px 7px', fontSize: 10 }}>
+                            待回复
+                          </span>
+                        )}
                         {v.pendingReview?.length > 0 && (
                           <span className="pill red" style={{ padding: '2px 7px', fontSize: 10 }}>
                             待审核 {v.pendingReview.length}
