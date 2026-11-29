@@ -4,6 +4,8 @@
 // 3. Heuristic risk scoring (forwarded ads, external/t.me links, zero-width tricks, ad profile names, blocked keywords)
 // 4. Intercepted spam counter in KV for admin visibility
 
+import { ensureSchema } from './store/d1Schema.js';
+
 const ZERO_WIDTH_REGEX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
 // Common Cyrillic/Greek homoglyphs spammers use to bypass Latin keyword/link filters
@@ -29,6 +31,8 @@ const HOMOGLYPH_MAP = {
 };
 
 const SPAM_STATS_KEY = 'stats:blocked_spam';
+const D1_SPAM_TOTAL_KEY = 'stats:blocked_spam:d1';
+const D1_SPAM_DAILY_PREFIX = 'stats:blocked:d1:';
 export const BLOCKED_DAILY_TTL_SECONDS = 3 * 86400; // 3 days
 
 export function getBlockedDateKey(nowDate = new Date(), offsetHours = 8) {
@@ -340,9 +344,32 @@ export function assessProbationRisk(msg = {}, pmBotConfig = {}) {
 }
 
 export async function recordBlockedSpam(env, config = null, nowDate = new Date()) {
-  if (!env.TOPIC_MAP) return 0;
   const offsetHours = config?.community?.timezoneOffsetHours ?? 8;
-  const dailyKey = `stats:blocked:${getBlockedDateKey(nowDate, offsetHours)}`;
+  const dateKey = getBlockedDateKey(nowDate, offsetHours);
+
+  // When D1 is bound, write atomic counters to D1 `meta` with ZERO KV writes so spam floods can
+  // never exhaust Cloudflare's free-tier daily KV write quota.
+  if (env?.DB) {
+    try {
+      await ensureSchema(env);
+      const d1DailyKey = `${D1_SPAM_DAILY_PREFIX}${dateKey}`;
+      const incSql = `INSERT INTO meta (key, value) VALUES (?, '1')
+        ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+        RETURNING value`;
+      const results = await env.DB.batch([
+        env.DB.prepare(incSql).bind(D1_SPAM_TOTAL_KEY),
+        env.DB.prepare(incSql).bind(d1DailyKey),
+      ]);
+      const d1Total = Number(results?.[0]?.results?.[0]?.value || 0);
+      const kvLegacy = env.TOPIC_MAP ? Number((await env.TOPIC_MAP.get(SPAM_STATS_KEY)) || 0) : 0;
+      return kvLegacy + d1Total;
+    } catch {
+      // Fall through to KV if D1 fails transiently
+    }
+  }
+
+  if (!env?.TOPIC_MAP) return 0;
+  const dailyKey = `stats:blocked:${dateKey}`;
   const [curTotalRaw, curDailyRaw] = await Promise.all([
     env.TOPIC_MAP.get(SPAM_STATS_KEY),
     env.TOPIC_MAP.get(dailyKey),
@@ -357,13 +384,30 @@ export async function recordBlockedSpam(env, config = null, nowDate = new Date()
 }
 
 export async function getBlockedSpamCount(env) {
-  if (!env.TOPIC_MAP) return 0;
-  return Number((await env.TOPIC_MAP.get(SPAM_STATS_KEY)) || 0);
+  const kvCount = env?.TOPIC_MAP ? Number((await env.TOPIC_MAP.get(SPAM_STATS_KEY)) || 0) : 0;
+  if (!env?.DB) return kvCount;
+  try {
+    await ensureSchema(env);
+    const row = await env.DB.prepare(`SELECT value FROM meta WHERE key = ?`).bind(D1_SPAM_TOTAL_KEY).first();
+    return kvCount + Number(row?.value || 0);
+  } catch {
+    return kvCount;
+  }
 }
 
 export async function getBlockedSpamToday(env, config = null, nowDate = new Date()) {
-  if (!env.TOPIC_MAP) return 0;
   const offsetHours = config?.community?.timezoneOffsetHours ?? 8;
-  const dailyKey = `stats:blocked:${getBlockedDateKey(nowDate, offsetHours)}`;
-  return Number((await env.TOPIC_MAP.get(dailyKey)) || 0);
+  const dateKey = getBlockedDateKey(nowDate, offsetHours);
+  const dailyKey = `stats:blocked:${dateKey}`;
+  const kvDaily = env?.TOPIC_MAP ? Number((await env.TOPIC_MAP.get(dailyKey)) || 0) : 0;
+  if (!env?.DB) return kvDaily;
+  try {
+    await ensureSchema(env);
+    const row = await env.DB.prepare(`SELECT value FROM meta WHERE key = ?`)
+      .bind(`${D1_SPAM_DAILY_PREFIX}${dateKey}`)
+      .first();
+    return kvDaily + Number(row?.value || 0);
+  } catch {
+    return kvDaily;
+  }
 }

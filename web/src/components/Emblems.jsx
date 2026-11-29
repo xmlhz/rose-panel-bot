@@ -29,6 +29,7 @@ export function LottieSticker({ src, size = 60, fallback = '🌸' }) {
 
   useEffect(() => {
     let anim = null;
+    let observer = null;
     let cancelled = false;
     setFailed(false);
 
@@ -49,6 +50,17 @@ export function LottieSticker({ src, size = 60, fallback = '🌸' }) {
           autoplay: true,
           animationData,
         });
+        if (typeof IntersectionObserver !== 'undefined' && containerRef.current) {
+          observer = new IntersectionObserver(
+            (entries) => {
+              const visible = entries.some((entry) => entry.isIntersecting);
+              if (visible) anim?.play?.();
+              else anim?.pause?.();
+            },
+            { threshold: 0.05 }
+          );
+          observer.observe(containerRef.current);
+        }
       } catch {
         if (!cancelled) setFailed(true);
       }
@@ -56,6 +68,7 @@ export function LottieSticker({ src, size = 60, fallback = '🌸' }) {
 
     return () => {
       cancelled = true;
+      observer?.disconnect?.();
       anim?.destroy?.();
     };
   }, [src]);
@@ -162,6 +175,7 @@ export function TicketEmblem({ emblem, size = 62 }) {
     return (
       <TgStickerMedia
         fileId={emblem.fileId}
+        src={emblem.fullPreviewUrl || emblem.previewUrl || ''}
         format={emblem.format || 'webp'}
         emoji={emblem.emoji || '🌸'}
         size={size}

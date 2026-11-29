@@ -33,17 +33,26 @@ function contentTypeOf(filePath) {
   if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
   if (filePath.endsWith('.svg')) return 'image/svg+xml';
   if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (filePath.endsWith('.webp')) return 'image/webp';
   if (filePath.endsWith('.png')) return 'image/png';
+  if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) return 'image/jpeg';
   if (filePath.endsWith('.ico')) return 'image/x-icon';
+  if (filePath.endsWith('.woff2')) return 'font/woff2';
   return 'application/octet-stream';
+}
+
+function isBinaryAsset(filePath) {
+  return /\.(?:webp|png|jpe?g|gif|ico|woff2?|ttf|eot|wasm|mp3|ogg|webm)$/i.test(filePath);
 }
 
 const files = walkFiles(distDir);
 const assetMap = {};
 for (const f of files) {
+  const binary = isBinaryAsset(f.webPath);
   assetMap[f.webPath] = {
     type: contentTypeOf(f.webPath),
-    body: fs.readFileSync(f.fullPath, 'utf8'),
+    body: binary ? fs.readFileSync(f.fullPath).toString('base64') : fs.readFileSync(f.fullPath, 'utf8'),
+    binary,
     immutable: f.webPath.startsWith('/assets/'),
   };
 }
@@ -57,10 +66,20 @@ const originalStub = fs.readFileSync(embeddedPath, 'utf8');
 const generatedModule = `// Auto-generated embedded Mini App assets for standalone single-module upload
 const ASSETS_MAP = ${JSON.stringify(assetMap)};
 
+function decodeBase64Bytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function serveEmbeddedAsset(pathname) {
   const entry = ASSETS_MAP[pathname] || ASSETS_MAP['/index.html'];
   if (!entry) return null;
-  return new Response(entry.body, {
+  const payload = entry.binary ? decodeBase64Bytes(entry.body) : entry.body;
+  return new Response(payload, {
     status: 200,
     headers: {
       'Content-Type': entry.type,

@@ -12,7 +12,7 @@ export function renderTurnstileVerifyPage(siteKey, verifyId) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>人机安全验证 · RosePanel</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js" async></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <style>
     * { box-sizing: border-box; }
@@ -67,8 +67,23 @@ export function renderTurnstileVerifyPage(siteKey, verifyId) {
     <div id="status" class="status">正在加载安全验证组件…</div>
   </div>
   <script>
-    const tg = window.Telegram && window.Telegram.WebApp;
-    if (tg) { try { tg.ready(); tg.expand(); } catch {} }
+    function getTg() { return (window.Telegram && window.Telegram.WebApp) || null; }
+    function initTg() {
+      const tg = getTg();
+      if (tg) { try { tg.ready(); tg.expand(); } catch {} }
+    }
+    function getInitData() {
+      const tg = getTg();
+      if (tg && typeof tg.initData === 'string' && tg.initData) return tg.initData;
+      try {
+        const hash = (window.location.hash || '').replace(/^#/, '');
+        return new URLSearchParams(hash).get('tgWebAppData') || '';
+      } catch {
+        return '';
+      }
+    }
+    initTg();
+    window.addEventListener('load', initTg);
     const statusEl = document.getElementById('status');
     window.onTurnstileError = function() {
       statusEl.className = 'status err';
@@ -80,14 +95,17 @@ export function renderTurnstileVerifyPage(siteKey, verifyId) {
       try {
         const res = await fetch('/verify-submit', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Telegram-Init-Data': getInitData(),
+          },
           body: JSON.stringify({ verifyId: '${safeVid}', token })
         });
         const data = await res.json();
         if (res.ok && data.ok) {
           statusEl.className = 'status ok';
           statusEl.textContent = '✅ 验证通过！消息已自动送达，正在返回聊天…';
-          setTimeout(() => { if (tg && tg.close) tg.close(); }, 1100);
+          setTimeout(() => { const tg = getTg(); if (tg && tg.close) tg.close(); }, 1100);
         } else {
           statusEl.className = 'status err';
           statusEl.textContent = '❌ ' + (data.error || '验证失败，请刷新重试');

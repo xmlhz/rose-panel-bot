@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useRef, useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   Award,
   Check,
@@ -13,14 +13,27 @@ import {
   Link2,
   MessageCircle,
   Music2,
+  Pause,
+  Play,
   RefreshCw,
+  Send,
   Share2,
   Sparkles,
   X,
 } from 'lucide-react';
+import AchievementBadgeIcon from './AchievementBadges.jsx';
 import { Avatar, StubEmblem, TicketEmblem } from './Emblems.jsx';
+import PetTurntableCard from './PetTurntableCard.jsx';
+import { isPetCompanionEnabled, isTurntableWidgetEnabled } from '../lib/pets.js';
 import { apiRequest } from '../lib/api.js';
 import { BRAND_SIGNATURE } from '../lib/brand.js';
+import { useI18n } from '../lib/i18n.jsx';
+import {
+  localizeBadge,
+  localizeCheckinLogReason,
+  localizeDefaultField,
+  localizeLevelTitle,
+} from '../lib/language.js';
 import {
   STATUS_SCENE_PRESETS,
   STATUS_STICKERS,
@@ -53,16 +66,24 @@ function formatTrackDuration(seconds = 0) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-export default function TicketTab({
+function TicketTab({
   data,
   onNavigate,
   onStatusUpdated,
   onCheckin,
   checkinLoading,
+  daylightPos = 1,
+  petConfig = null,
+  petMigration = null,
+  player = null,
+  onSendTrackDm = null,
+  sendingTrackId = '',
   onToast,
 }) {
+  const { lang, isEn, L } = useI18n();
   const [showLevels, setShowLevels] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
+  const [selectedBadgeId, setSelectedBadgeId] = useState('');
 
   const {
     config,
@@ -79,6 +100,12 @@ export default function TicketTab({
   const awaitingReplyCount = Number(bootAwaitingReply ?? visitorSummary?.awaitingReply ?? 0);
   const { profile, community, bot } = config;
   const enableCheckin = Boolean(community.enableCheckin);
+  const displayCurrency = localizeDefaultField('currencyName', community.currencyName || '积分', lang);
+  const displayStatusText = localizeDefaultField('statusText', profile.statusText || '', lang);
+  const displayTagline = localizeDefaultField('tagline', profile.tagline || '', lang);
+  const displayOwnerTag = localizeDefaultField('ownerTag', profile.ownerTag || '', lang);
+  const displayNoteTitle = localizeDefaultField('noteTitle', profile.noteTitle || '来信礼仪', lang);
+  const displayNoteLinesRaw = localizeDefaultField('noteLines', profile.noteLines || '', lang);
   // The top bar already shows displayName, so the card leads with the @handle instead of repeating it.
   // Falls back to displayName when the handle is empty or still the template placeholder.
   const rawHandle = String(profile.handle || '').trim();
@@ -96,7 +123,7 @@ export default function TicketTab({
     .filter(Boolean)
     .slice(0, 12);
 
-  const etiquetteLines = String(profile.noteLines || '')
+  const etiquetteLines = String(displayNoteLinesRaw || '')
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean)
@@ -111,12 +138,10 @@ export default function TicketTab({
 
   const handleCopy = async (value, label) => {
     const ok = await copyText(value);
-    onToast(ok ? `已复制 ${label}` : '复制失败');
+    onToast(ok ? L(`已复制 ${label}`, `Copied ${label}`) : L('复制失败', 'Copy failed'));
   };
 
   const [openingPm, setOpeningPm] = useState(false);
-  const [playingTrackId, setPlayingTrackId] = useState('');
-  const playingTrackRef = useRef('');
   const [musicExpanded, setMusicExpanded] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [posterLoading, setPosterLoading] = useState(false);
@@ -142,11 +167,12 @@ export default function TicketTab({
     haptic('light');
     const initial = {
       statusTone: normalizeStatusTone(profile.statusTone),
-      statusText: profile.statusText || '在线营业中',
+      statusText: profile.statusText || L('在线营业中', 'Online & Available'),
       statusSticker: normalizeStatusSticker(profile.statusSticker),
       statusAutoReplyEnabled: Boolean(adminConfig?.pmBot?.statusAutoReplyEnabled),
       statusAutoReplyText:
-        adminConfig?.pmBot?.statusAutoReplyText || '正在忙碌中，看到消息后会第一时间回复你～',
+        adminConfig?.pmBot?.statusAutoReplyText ||
+        L('正在忙碌中，看到消息后会第一时间回复你～', 'Currently busy — I will reply as soon as I see your message!'),
     };
     setStatusInitial(initial);
     setStatusDraft(initial);
@@ -155,15 +181,17 @@ export default function TicketTab({
 
   const applyStatusPreset = (preset) => {
     haptic('light');
+    const nextText = isEn ? preset.statusTextEn || preset.statusText : preset.statusText;
+    const nextReply = isEn
+      ? preset.statusAutoReplyTextEn || preset.statusAutoReplyText
+      : preset.statusAutoReplyText;
     setStatusDraft((prev) => ({
       ...prev,
       statusTone: preset.statusTone,
-      statusText: preset.statusText,
+      statusText: nextText,
       statusSticker: preset.statusSticker,
       statusAutoReplyEnabled: preset.statusAutoReplyEnabled,
-      ...(preset.statusAutoReplyEnabled && preset.statusAutoReplyText
-        ? { statusAutoReplyText: preset.statusAutoReplyText }
-        : {}),
+      ...(preset.statusAutoReplyEnabled && nextReply ? { statusAutoReplyText: nextReply } : {}),
     }));
   };
 
@@ -196,8 +224,14 @@ export default function TicketTab({
       haptic('success');
       onToast(
         statusDraft.statusAutoReplyEnabled
-          ? `已切换状态「${statusDraft.statusText || '忙碌'}」并开启临时回执`
-          : `已更新状态「${statusDraft.statusText || '在线'}」`
+          ? L(
+              `已切换状态「${statusDraft.statusText || '忙碌'}」并开启临时回执`,
+              `Status set to "${statusDraft.statusText || 'Busy'}" with temp auto-reply on`
+            )
+          : L(
+              `已更新状态「${statusDraft.statusText || '在线'}」`,
+              `Status updated to "${statusDraft.statusText || 'Online'}"`
+            )
       );
     } catch (err) {
       onToast(err.message);
@@ -212,8 +246,9 @@ export default function TicketTab({
   const shareLinkKind = /^https:\/\/t\.me\//i.test(resolvedShareUrl) ? 'app' : 'web';
   const posterShareUrl = buildSourceLink(resolvedShareUrl, 'poster', shareLinkKind);
   const copyShareUrl = buildSourceLink(resolvedShareUrl, 'link', shareLinkKind);
-  const tgPlatform = getTelegramWebApp()?.platform || '';
-  const inTelegramWebView = Boolean(getTelegramInitData() || (tgPlatform && tgPlatform !== 'unknown'));
+  const tgPlatform = String(getTelegramWebApp()?.platform || '').toLowerCase();
+  const inMobileTelegramWebView =
+    tgPlatform === 'ios' || tgPlatform === 'android' || tgPlatform === 'android_x';
 
   const openShareSheet = async () => {
     haptic('light');
@@ -226,17 +261,18 @@ export default function TicketTab({
       const generated = await generateSharePoster({
         displayName: String(profile.displayName || '').trim() || cardTitle,
         handle: rawHandle && rawHandle !== '@your_bot' ? rawHandle : '',
-        tagline: profile.tagline || '',
+        tagline: displayTagline || '',
         tags: parsedTags.slice(0, 6),
         avatarSrc: ownerAvatarSrc,
         shareUrl: posterShareUrl,
+        lang,
       });
       setPosterData({
         ...generated,
         canNativeShare: canSharePosterFile(generated.blob),
       });
     } catch (err) {
-      setPosterError(err?.message || '生成名片海报失败，请稍后重试');
+      setPosterError(err?.message || L('生成名片海报失败，请稍后重试', 'Failed to generate poster, please retry'));
     } finally {
       setPosterLoading(false);
     }
@@ -253,7 +289,12 @@ export default function TicketTab({
       });
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        onToast('当前环境不支持系统分享，可长按图片保存或复制链接');
+        onToast(
+          L(
+            '当前环境不支持系统分享，可长按图片保存或复制链接',
+            'System share unavailable — long-press the image to save or copy the link'
+          )
+        );
       }
     }
   };
@@ -267,7 +308,7 @@ export default function TicketTab({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    onToast('已开始保存名片海报');
+    onToast(L('已开始保存名片海报', 'Downloading card poster'));
   };
 
   const publicMonthlyVisits =
@@ -277,70 +318,35 @@ export default function TicketTab({
 
   const showPoweredBy = !isAdmin && profile.showPoweredBy !== false;
   const musicConfig = config?.music || {};
+  const displayMusicTitle = localizeDefaultField('musicTitle', musicConfig.title || '最近在听', lang);
   const musicTracks =
     musicConfig.enabled !== false && Array.isArray(musicConfig.tracks) ? musicConfig.tracks : [];
   const visibleMusicTracks = musicExpanded ? musicTracks : musicTracks.slice(0, 3);
 
-  const handlePlayTrack = async (track) => {
-    if (!track?.id || playingTrackRef.current) return;
-    playingTrackRef.current = track.id;
-    haptic('medium');
-    const rawBot = String(bot?.username || '').replace(/^@/, '').trim();
-    const cleanHandle = String(profile.handle || '').replace(/^@/, '').trim();
-    const uname =
-      rawBot || (cleanHandle && cleanHandle !== 'your_bot' && /bot$/i.test(cleanHandle) ? cleanHandle : '');
-    const songDeepLink = uname ? `https://t.me/${uname}?start=song_${encodeURIComponent(track.id)}` : '';
+  const turntableEnabled = isTurntableWidgetEnabled(petConfig?.widget);
+  const showProfilePet =
+    isPetCompanionEnabled(petConfig?.widget, petConfig?.species) &&
+    Array.isArray(petConfig?.tabs) &&
+    petConfig.tabs.includes('profile');
+  const showProfileTurntable = turntableEnabled && Boolean(player?.playableTracks?.length > 0);
+  const showProfilePetCard = showProfilePet || showProfileTurntable;
 
-    if (!getTelegramInitData()) {
-      try {
-        if (songDeepLink) {
-          openExternalUrl(songDeepLink);
-        } else if (track.sourceUrl) {
-          openExternalUrl(track.sourceUrl);
-        } else {
-          onToast('请在 Telegram 内打开面板收听音频');
-        }
-      } finally {
-        playingTrackRef.current = '';
-      }
-      return;
-    }
-
-    try {
-      setPlayingTrackId(track.id);
-      const res = await apiRequest('/api/music/play', {
-        method: 'POST',
-        body: { id: track.id },
-      });
-      if (res?.delivered) {
-        haptic('success');
-        onToast(`🎵 已将「${track.title}」发到机器人私聊，请返回收听`);
-        return;
-      }
-      if (res?.needsDeepLink) {
-        const targetLink = res.deepLink || songDeepLink;
-        if (targetLink) {
-          openExternalUrl(targetLink);
-          closeMiniApp();
-          return;
-        }
-        if (res.sourceUrl || track.sourceUrl) {
-          openExternalUrl(res.sourceUrl || track.sourceUrl);
-          return;
-        }
-        onToast('请先在机器人私聊点「开始」后再试');
-      }
-    } catch (err) {
-      if (track.sourceUrl) {
-        onToast(`${err.message || '直发失败'}，可点右侧图标前往频道原帖`);
-      } else {
-        onToast(err.message || '发送音频失败，请稍后重试');
-      }
-    } finally {
-      playingTrackRef.current = '';
-      setPlayingTrackId('');
-    }
-  };
+  const renderProfilePetCard = () =>
+    showProfilePetCard ? (
+      <PetTurntableCard
+        variant="full"
+        tabId="profile"
+        arrivedFromTab={petMigration?.fromTab || ''}
+        arrivalSeq={petMigration?.seq || 0}
+        daylightPos={daylightPos}
+        petSpecies={showProfilePet ? petConfig.species : 'off'}
+        petWidget={petConfig.widget}
+        petGreeting={petConfig.greeting}
+        player={player}
+        onSendTrackDm={onSendTrackDm}
+        sendingTrackId={sendingTrackId}
+      />
+    ) : null;
 
   const renderMusicCard = () => {
     if (musicTracks.length === 0) return null;
@@ -349,10 +355,10 @@ export default function TicketTab({
         <div className="card-header" style={{ marginBottom: 8 }}>
           <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Music2 size={15} color="var(--accent)" />
-            {musicConfig.title || '最近在听'}
+            {displayMusicTitle}
           </span>
           <span className="pill rose" style={{ fontSize: 11, padding: '2px 8px' }}>
-            {musicTracks.length} 首
+            {L(`${musicTracks.length} 首`, `${musicTracks.length} ${musicTracks.length === 1 ? 'track' : 'tracks'}`)}
           </span>
         </div>
 
@@ -360,11 +366,31 @@ export default function TicketTab({
           {visibleMusicTracks.map((track, idx) => {
             const durText = formatTrackDuration(track.duration);
             const metaText = [track.performer, durText].filter(Boolean).join(' · ');
-            const isSending = playingTrackId === track.id;
+            const isSending = sendingTrackId === track.id;
+            const dmOnlyReason = player?.dmOnlyMap?.[track.id] || '';
+            const canStream = Boolean(turntableEnabled && track.streamUrl && player && !dmOnlyReason);
+            const isActiveTrack = Boolean(canStream && player.currentTrackId === track.id);
+            const isThisPlaying = isActiveTrack && player.isPlaying;
+            const isThisLoading = isActiveTrack && player.isLoading;
+            const dmOnlyTitle =
+              dmOnlyReason === 'too_large'
+                ? L(
+                    '该曲目超过 20MB（Telegram 接口上限），点此直发私聊听无损原音质',
+                    'Track exceeds 20MB (Telegram API limit) — tap to receive original lossless audio in DM'
+                  )
+                : dmOnlyReason
+                  ? L(
+                      '该音频格式需在 Telegram 原生播放器收听，点此直发私聊',
+                      'Format requires Telegram native player — tap to send to DM'
+                    )
+                  : L(
+                      '发到机器人私聊（支持锁屏与原音质后台播放）',
+                      'Send to Bot DM (lossless & background playback)'
+                    );
             return (
-              <div className="music-track-row" key={track.id}>
+              <div className={`music-track-row ${isThisPlaying ? 'is-playing' : ''}`} key={track.id}>
                 <span className="music-track-index" aria-hidden="true">
-                  {idx + 1}
+                  {isThisPlaying ? '♪' : idx + 1}
                 </span>
                 <div className="music-track-info">
                   <div className="music-track-title">{track.title}</div>
@@ -375,8 +401,16 @@ export default function TicketTab({
                     <button
                       type="button"
                       className="music-source-btn"
-                      title={track.sourceTitle ? `原帖：${track.sourceTitle}` : '查看频道原帖'}
-                      aria-label={track.sourceTitle ? `查看 ${track.sourceTitle} 原帖` : '查看频道原帖'}
+                      title={
+                        track.sourceTitle
+                          ? L(`原帖：${track.sourceTitle}`, `Source: ${track.sourceTitle}`)
+                          : L('查看频道原帖', 'Open source post')
+                      }
+                      aria-label={
+                        track.sourceTitle
+                          ? L(`查看 ${track.sourceTitle} 原帖`, `Open ${track.sourceTitle} post`)
+                          : L('查看频道原帖', 'Open source post')
+                      }
                       onClick={() => {
                         haptic('light');
                         openExternalUrl(track.sourceUrl);
@@ -385,22 +419,62 @@ export default function TicketTab({
                       <ExternalLink size={13} />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-soft btn-sm music-play-btn"
-                    disabled={Boolean(playingTrackId)}
-                    onClick={() => handlePlayTrack(track)}
-                  >
-                    {isSending ? (
-                      <>
-                        <RefreshCw size={12} className="spin" /> 发送中
-                      </>
-                    ) : (
-                      <>
-                        <Headphones size={12} /> 听这首
-                      </>
-                    )}
-                  </button>
+                  {canStream ? (
+                    <>
+                      <button
+                        type="button"
+                        className={`btn btn-sm music-play-btn ${isThisPlaying ? 'btn-primary' : 'btn-soft'}`}
+                        onClick={() => player.selectTrack(track)}
+                      >
+                        {isThisLoading ? (
+                          <>
+                            <RefreshCw size={12} className="spin" /> {L('缓冲', 'Load')}
+                          </>
+                        ) : isThisPlaying ? (
+                          <>
+                            <Pause size={12} /> {L('暂停', 'Pause')}
+                          </>
+                        ) : (
+                          <>
+                            <Play size={12} /> {L('试听', 'Play')}
+                          </>
+                        )}
+                      </button>
+                      {onSendTrackDm && (
+                        <button
+                          type="button"
+                          className="music-source-btn"
+                          title={L(
+                            '发到机器人私聊（支持锁屏与原音质后台播放）',
+                            'Send to Bot DM (lossless & background playback)'
+                          )}
+                          aria-label={L(`将 ${track.title} 发到私聊收听`, `Send ${track.title} to DM`)}
+                          disabled={Boolean(sendingTrackId)}
+                          onClick={() => onSendTrackDm(track)}
+                        >
+                          {isSending ? <RefreshCw size={12} className="spin" /> : <Send size={12} />}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm music-play-btn"
+                      title={dmOnlyTitle}
+                      disabled={Boolean(sendingTrackId)}
+                      onClick={() => onSendTrackDm?.(track)}
+                    >
+                      {isSending ? (
+                        <>
+                          <RefreshCw size={12} className="spin" /> {L('发送中', 'Sending')}
+                        </>
+                      ) : (
+                        <>
+                          <Headphones size={12} /> {dmOnlyReason ? L('私聊听', 'DM') : L('听这首', 'Listen')}
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -416,7 +490,9 @@ export default function TicketTab({
               setMusicExpanded((v) => !v);
             }}
           >
-            {musicExpanded ? '收起歌单' : `展开全部 ${musicTracks.length} 首`}
+            {musicExpanded
+              ? L('收起歌单', 'Collapse')
+              : L(`展开全部 ${musicTracks.length} 首`, `Show all ${musicTracks.length} tracks`)}
             <ChevronDown
               size={13}
               style={{
@@ -433,14 +509,14 @@ export default function TicketTab({
   const renderAdminStatusStrip = () => {
     if (!isAdmin) return null;
     return (
-      <div className="admin-todo-bar" aria-label="站长待办概览">
+      <div className="admin-todo-bar" aria-label={L('站长待办概览', 'Owner quick stats')}>
         <button
           type="button"
           className={`admin-todo-item ${awaitingReplyCount > 0 ? 'accent' : ''}`}
           onClick={() => onNavigate('visitors', { filter: awaitingReplyCount > 0 ? 'awaiting' : 'all' })}
         >
           <span className="admin-todo-num">{awaitingReplyCount}</span>
-          <span className="admin-todo-label">待回复</span>
+          <span className="admin-todo-label">{L('待回复', 'Awaiting')}</span>
         </button>
         <button
           type="button"
@@ -448,7 +524,7 @@ export default function TicketTab({
           onClick={() => onNavigate('visitors', { filter: pendingReviewCount > 0 ? 'pending' : 'all' })}
         >
           <span className="admin-todo-num">{pendingReviewCount}</span>
-          <span className="admin-todo-label">待审核</span>
+          <span className="admin-todo-label">{L('待审核', 'Review')}</span>
         </button>
         <button
           type="button"
@@ -456,7 +532,7 @@ export default function TicketTab({
           onClick={() => onNavigate('visitors')}
         >
           <span className="admin-todo-num">{blockedToday || 0}</span>
-          <span className="admin-todo-label">今日拦截</span>
+          <span className="admin-todo-label">{L('今日拦截', 'Blocked')}</span>
         </button>
       </div>
     );
@@ -469,20 +545,21 @@ export default function TicketTab({
         <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
           <div className="sheet-handle" />
           <div className="sheet-header">
-            <div className="sheet-title">切换状态与场景预设</div>
+            <div className="sheet-title">{L('切换状态与场景预设', 'Status & Scene Presets')}</div>
             <button type="button" className="icon-btn" onClick={() => setStatusSheetOpen(false)}>
               <X size={16} />
             </button>
           </div>
 
           <div className="field-label" style={{ marginBottom: 6 }}>
-            快捷场景（一键联动状态灯与自动回复）
+            {L('快捷场景（一键联动状态灯与自动回复）', 'Quick Scenes (updates status & temp auto-reply together)')}
           </div>
           <div className="status-scene-grid">
             {STATUS_SCENE_PRESETS.map((preset) => {
               const active =
                 statusDraft.statusTone === preset.statusTone &&
-                statusDraft.statusText.trim() === preset.statusText;
+                (statusDraft.statusText.trim() === preset.statusText ||
+                  statusDraft.statusText.trim() === preset.statusTextEn);
               const presetIcon = getStatusStickerUrl(preset.statusSticker);
               return (
                 <button
@@ -513,27 +590,27 @@ export default function TicketTab({
                         }}
                       />
                     )}
-                    <span className="status-scene-label">{preset.label}</span>
+                    <span className="status-scene-label">{isEn ? preset.labelEn : preset.label}</span>
                   </div>
-                  <div className="status-scene-hint">{preset.hint}</div>
+                  <div className="status-scene-hint">{isEn ? preset.hintEn : preset.hint}</div>
                 </button>
               );
             })}
           </div>
 
           <div className="field" style={{ marginTop: 12 }}>
-            <label className="field-label">自定义状态文案</label>
+            <label className="field-label">{L('自定义状态文案', 'Custom Status Text')}</label>
             <input
               className="input"
               maxLength={48}
               value={statusDraft.statusText}
               onChange={(e) => setStatusDraft((prev) => ({ ...prev, statusText: e.target.value }))}
-              placeholder="例如：写代码中 / 度假中 / 听歌摸鱼"
+              placeholder={L('例如：写代码中 / 度假中 / 听歌摸鱼', 'e.g. Coding / On Vacation / Listening to music')}
             />
           </div>
 
           <div className="field">
-            <label className="field-label">状态色阶</label>
+            <label className="field-label">{L('状态色阶', 'Status Indicator')}</label>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {STATUS_TONE_OPTIONS.map((opt) => (
                 <button
@@ -547,14 +624,16 @@ export default function TicketTab({
                   }}
                 >
                   <span className="dot" />
-                  {opt.label}
+                  {isEn ? opt.labelEn : opt.label}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="field">
-            <label className="field-label">状态动态小表情（内置动图，非 TG 会员也能挂）</label>
+            <label className="field-label">
+              {L('状态动态小表情（内置动图，非 TG 会员也能挂）', 'Animated Status Sticker (built-in, no Premium needed)')}
+            </label>
             <div className="status-sticker-strip">
               <button
                 type="button"
@@ -565,22 +644,25 @@ export default function TicketTab({
                 }}
               >
                 <span className="dot" style={{ color: 'var(--accent)' }} />
-                <span>圆点</span>
+                <span>{L('圆点', 'Dot')}</span>
               </button>
-              {STATUS_STICKERS.map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  className={`status-sticker-opt ${statusDraft.statusSticker === st.id ? 'selected' : ''}`}
-                  title={st.label}
-                  onClick={() => {
-                    haptic('light');
-                    setStatusDraft((prev) => ({ ...prev, statusSticker: st.id }));
-                  }}
-                >
-                  <img src={getStatusStickerUrl(st.id)} alt={st.label} className="status-sticker-icon lg" />
-                </button>
-              ))}
+              {STATUS_STICKERS.map((st) => {
+                const stLabel = isEn ? st.labelEn : st.label;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`status-sticker-opt ${statusDraft.statusSticker === st.id ? 'selected' : ''}`}
+                    title={stLabel}
+                    onClick={() => {
+                      haptic('light');
+                      setStatusDraft((prev) => ({ ...prev, statusSticker: st.id }));
+                    }}
+                  >
+                    <img src={getStatusStickerUrl(st.id)} alt={stLabel} className="status-sticker-icon lg" />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -589,9 +671,14 @@ export default function TicketTab({
             style={{ marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border)' }}
           >
             <div className="row-main">
-              <div className="row-title" style={{ fontSize: 13 }}>开启状态临时自动回复</div>
+              <div className="row-title" style={{ fontSize: 13 }}>
+                {L('开启状态临时自动回复', 'Temporary Scene Auto-Reply')}
+              </div>
               <div className="row-desc wrap">
-                仅在当前状态生效并优先于设置里的常驻自动回复，切回「正常营业」时自动关闭并恢复原设置
+                {L(
+                  '仅在当前状态生效并优先于设置里的常驻自动回复，切回「正常营业」时自动关闭并恢复原设置',
+                  'Overrides permanent auto-reply while active; turns off automatically when switching back to Available'
+                )}
               </div>
             </div>
             <button
@@ -612,7 +699,7 @@ export default function TicketTab({
 
           {statusDraft.statusAutoReplyEnabled && (
             <div className="field" style={{ marginTop: 8, marginBottom: 4 }}>
-              <label className="field-label">临时自动回复话术</label>
+              <label className="field-label">{L('临时自动回复话术', 'Temporary Auto-Reply Message')}</label>
               <textarea
                 className="textarea"
                 rows={2}
@@ -620,7 +707,10 @@ export default function TicketTab({
                 onChange={(e) =>
                   setStatusDraft((prev) => ({ ...prev, statusAutoReplyText: e.target.value }))
                 }
-                placeholder="例如：正在专心写代码，看到消息后会尽快回复你～"
+                placeholder={L(
+                  '例如：正在专心写代码，看到消息后会尽快回复你～',
+                  'e.g. Deep in code right now — I will reply as soon as I see your message!'
+                )}
               />
             </div>
           )}
@@ -632,7 +722,7 @@ export default function TicketTab({
             disabled={statusSaving}
             onClick={handleSaveStatus}
           >
-            <Check size={15} /> {statusSaving ? '保存中…' : '保存状态'}
+            <Check size={15} /> {statusSaving ? L('保存中…', 'Saving…') : L('保存状态', 'Save Status')}
           </button>
         </div>
       </div>
@@ -640,7 +730,9 @@ export default function TicketTab({
 
   const renderVisitCounter = () =>
     publicMonthlyVisits !== null && (
-      <div className="card-visit-counter">👀 本月访客 {publicMonthlyVisits} 人</div>
+      <div className="card-visit-counter">
+        👀 {L(`本月访客 ${publicMonthlyVisits} 人`, `${publicMonthlyVisits} visitors this month`)}
+      </div>
     );
 
   const renderPoweredBy = () =>
@@ -656,7 +748,7 @@ export default function TicketTab({
         >
           <span>{BRAND_SIGNATURE}</span>
           <span aria-hidden="true">·</span>
-          <span className="card-powered-by-cta">想要同款？</span>
+          <span className="card-powered-by-cta">{L('想要同款？', 'Want one?')}</span>
         </button>
       </div>
     );
@@ -671,145 +763,159 @@ export default function TicketTab({
   const renderShareSheet = () =>
     shareOpen && (
       <div className="sheet-backdrop" onClick={() => setShareOpen(false)}>
-        <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-panel share-poster-sheet" onClick={(e) => e.stopPropagation()}>
           <div className="sheet-handle" />
           <div className="sheet-header">
-            <div className="sheet-title">分享个人名片</div>
+            <div className="sheet-title">{L('分享个人名片', 'Share Personal Card')}</div>
             <button type="button" className="icon-btn" onClick={() => setShareOpen(false)}>
               <X size={16} />
             </button>
           </div>
 
-          <div className="share-poster-stage">
-            {posterLoading ? (
-              <div className="share-poster-placeholder">
-                <RefreshCw size={22} className="spin" color="var(--accent)" />
-                <span>正在绘制高清名片海报…</span>
-              </div>
-            ) : posterError ? (
-              <div className="share-poster-placeholder">
-                <span style={{ color: 'var(--red)' }}>⚠️ {posterError}</span>
-                <button type="button" className="btn btn-soft btn-sm" onClick={openShareSheet}>
-                  重试
-                </button>
-              </div>
-            ) : posterData?.dataUrl ? (
-              <img
-                className="share-poster-img"
-                src={posterData.dataUrl}
-                alt={`${profile.displayName || cardTitle} 名片海报`}
-              />
-            ) : null}
-          </div>
+          <div className="share-sheet-layout">
+            <div className="share-poster-stage">
+              {posterLoading ? (
+                <div className="share-poster-placeholder">
+                  <RefreshCw size={22} className="spin" color="var(--accent)" />
+                  <span>{L('正在绘制高清名片海报…', 'Generating HD card poster…')}</span>
+                </div>
+              ) : posterError ? (
+                <div className="share-poster-placeholder">
+                  <span style={{ color: 'var(--red)' }}>⚠️ {posterError}</span>
+                  <button type="button" className="btn btn-soft btn-sm" onClick={openShareSheet}>
+                    {L('重试', 'Retry')}
+                  </button>
+                </div>
+              ) : posterData?.dataUrl ? (
+                <img
+                  className="share-poster-img"
+                  src={posterData.dataUrl}
+                  alt={L(`${profile.displayName || cardTitle} 名片海报`, `${profile.displayName || cardTitle} card poster`)}
+                />
+              ) : null}
+            </div>
 
-          {posterData?.dataUrl && inTelegramWebView && (
-            <div className="share-poster-tip">💡 长按上方海报图片即可保存到手机相册</div>
-          )}
+            <div className="share-sheet-side">
+              {posterData?.dataUrl && inMobileTelegramWebView && (
+                <div className="share-poster-tip">
+                  💡 {L('长按海报图片即可保存到手机相册', 'Long-press the poster image to save to Photos')}
+                </div>
+              )}
 
-          <div className="share-poster-actions">
-            {posterData?.canNativeShare && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleNativeSharePoster}>
-                <Share2 size={14} /> 系统分享
-              </button>
-            )}
-            {posterData?.dataUrl && !inTelegramWebView && (
-              <button
-                type="button"
-                className={`btn btn-sm ${posterData?.canNativeShare ? 'btn-soft' : 'btn-primary'}`}
-                onClick={handleDownloadPoster}
-              >
-                <Download size={14} /> 保存图片
-              </button>
-            )}
-            {copyShareUrl && (
-              <button
-                type="button"
-                className="btn btn-soft btn-sm"
-                onClick={() => handleCopy(copyShareUrl, '名片链接')}
-              >
-                <Link2 size={14} /> 复制名片链接
-              </button>
-            )}
-          </div>
-
-          {isAdmin && (() => {
-            const botUsername = String(bot?.username || '').trim().replace(/^@/, '');
-            const appShortName = String(bot?.appShortName || '').trim().replace(/^\/+|\/+$/g, '');
-            if (!botUsername) return null;
-            const cardShareLink = appShortName
-              ? buildSourceLink(`https://t.me/${botUsername}/${appShortName}`, 'link', 'app')
-              : copyShareUrl;
-            const promoLinks = [
-              {
-                id: 'site',
-                label: '放在个人小站的「联系我」按钮',
-                url: buildSourceLink(`https://t.me/${botUsername}`, 'site', 'bot'),
-              },
-              {
-                id: 'channel',
-                label: '放在频道简介',
-                url: buildSourceLink(`https://t.me/${botUsername}`, 'channel', 'bot'),
-              },
-              ...(cardShareLink && cardShareLink !== copyShareUrl
-                ? [{ id: 'card', label: '分享名片直链', url: cardShareLink }]
-                : []),
-            ];
-            return (
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 12,
-                  borderTop: '1px solid var(--border)',
-                }}
-              >
-                <button
-                  type="button"
-                  className="update-collapse-head"
-                  aria-expanded={showPromoLinks}
-                  onClick={() => {
-                    haptic('light');
-                    setShowPromoLinks((v) => !v);
-                  }}
-                >
-                  <span className="update-collapse-title">
-                    <Link2 size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                    <span>来源追踪推广链接</span>
-                    <span className="update-collapse-badge">仅站长可见</span>
-                  </span>
-                  {showPromoLinks ? (
-                    <ChevronDown size={15} style={{ flexShrink: 0 }} />
-                  ) : (
-                    <ChevronRight size={15} style={{ flexShrink: 0 }} />
-                  )}
-                </button>
-                {showPromoLinks && (
-                  <div className="update-fork-body" style={{ marginTop: 8 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {promoLinks.map((item) => (
-                        <div key={item.id} className="promo-link-row">
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div className="promo-link-label">{item.label}</div>
-                            <div className="promo-link-url">{item.url}</div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-soft btn-sm"
-                            style={{ flexShrink: 0 }}
-                            onClick={() => handleCopy(item.url, item.label)}
-                          >
-                            <Copy size={12} /> 复制
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.55 }}>
-                      把 <code>src_</code> 后换成任意英文渠道名（如 <code>src_nodeseek</code>），访客页来源统计就会单独归类。
-                    </div>
-                  </div>
+              <div className="share-poster-actions">
+                {posterData?.canNativeShare && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleNativeSharePoster}>
+                    <Share2 size={14} /> {L('系统分享', 'Share')}
+                  </button>
+                )}
+                {posterData?.dataUrl && !inMobileTelegramWebView && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${posterData?.canNativeShare ? 'btn-soft' : 'btn-primary'}`}
+                    onClick={handleDownloadPoster}
+                  >
+                    <Download size={14} /> {L('保存图片', 'Save PNG')}
+                  </button>
+                )}
+                {copyShareUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    onClick={() => handleCopy(copyShareUrl, L('名片链接', 'card link'))}
+                  >
+                    <Link2 size={14} /> {L('复制名片链接', 'Copy Link')}
+                  </button>
                 )}
               </div>
-            );
-          })()}
+
+              {isAdmin && (() => {
+                const botUsername = String(bot?.username || '').trim().replace(/^@/, '');
+                const appShortName = String(bot?.appShortName || '').trim().replace(/^\/+|\/+$/g, '');
+                if (!botUsername) return null;
+                const cardShareLink = appShortName
+                  ? buildSourceLink(`https://t.me/${botUsername}/${appShortName}`, 'link', 'app')
+                  : copyShareUrl;
+                const promoLinks = [
+                  {
+                    id: 'site',
+                    label: L('放在个人小站的「联系我」按钮', 'For your site "Contact" button'),
+                    url: buildSourceLink(`https://t.me/${botUsername}`, 'site', 'bot'),
+                  },
+                  {
+                    id: 'channel',
+                    label: L('放在频道简介', 'For your channel bio'),
+                    url: buildSourceLink(`https://t.me/${botUsername}`, 'channel', 'bot'),
+                  },
+                  ...(cardShareLink && cardShareLink !== copyShareUrl
+                    ? [{ id: 'card', label: L('分享名片直链', 'Direct Card Link'), url: cardShareLink }]
+                    : []),
+                ];
+                return (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      paddingTop: 12,
+                      borderTop: '1px solid var(--border)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="update-collapse-head"
+                      aria-expanded={showPromoLinks}
+                      onClick={() => {
+                        haptic('light');
+                        setShowPromoLinks((v) => !v);
+                      }}
+                    >
+                      <span className="update-collapse-title">
+                        <Link2 size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
+                        <span>{L('来源追踪推广链接', 'Referral Tracking Links')}</span>
+                        <span className="update-collapse-badge">{L('仅站长可见', 'Owner only')}</span>
+                      </span>
+                      {showPromoLinks ? (
+                        <ChevronDown size={15} style={{ flexShrink: 0 }} />
+                      ) : (
+                        <ChevronRight size={15} style={{ flexShrink: 0 }} />
+                      )}
+                    </button>
+                    {showPromoLinks && (
+                      <div className="update-fork-body" style={{ marginTop: 8 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {promoLinks.map((item) => (
+                            <div key={item.id} className="promo-link-row">
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="promo-link-label">{item.label}</div>
+                                <div className="promo-link-url">{item.url}</div>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-soft btn-sm"
+                                style={{ flexShrink: 0 }}
+                                onClick={() => handleCopy(item.url, item.label)}
+                              >
+                                <Copy size={12} /> {L('复制', 'Copy')}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.55 }}>
+                          {isEn ? (
+                            <>
+                              Replace the text after <code>src_</code> with any channel name (e.g. <code>src_github</code>) to track referrals separately in Visitors.
+                            </>
+                          ) : (
+                            <>
+                              把 <code>src_</code> 后换成任意英文渠道名（如 <code>src_nodeseek</code>），访客页来源统计就会单独归类。
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -837,7 +943,7 @@ export default function TicketTab({
           openExternalUrl(pmDeepLink);
           closeMiniApp();
         } else {
-          onToast('请直接私聊机器人发送消息');
+          onToast(L('请直接私聊机器人发送消息', 'Please message the bot directly in Telegram'));
         }
         return;
       }
@@ -859,7 +965,12 @@ export default function TicketTab({
           openExternalUrl(pmDeepLink);
           closeMiniApp();
         } else {
-          onToast('请点击右上角关闭面板，直接在下方聊天框打字发消息');
+          onToast(
+            L(
+              '请点击右上角关闭面板，直接在下方聊天框打字发消息',
+              'Close this panel and type directly in the bot chat below'
+            )
+          );
         }
       } finally {
         setOpeningPm(false);
@@ -870,7 +981,7 @@ export default function TicketTab({
     if (uname) {
       openExternalUrl(launchSource ? buildSourceLink(`https://t.me/${uname}`, launchSource, 'bot') : `https://t.me/${uname}`);
     } else {
-      onToast('直接在机器人私聊窗口打字发消息即可联系');
+      onToast(L('直接在机器人私聊窗口打字发消息即可联系', 'Type directly in the bot chat to send a message'));
     }
   };
 
@@ -882,7 +993,9 @@ export default function TicketTab({
 
     return (
       <>
-        <div className="ticket-card">
+        <div className="ticket-layout">
+          <div className="ticket-col-primary">
+            <div className="ticket-card">
           <div className="ticket-left">
             <div>
               <div className="ticket-user-row">
@@ -897,10 +1010,10 @@ export default function TicketTab({
 
               <div className="ticket-big-stat">
                 <div>
-                  <div className="stub-label">连续签到</div>
+                  <div className="stub-label">{L('连续签到', 'Streak')}</div>
                   <div style={{ display: 'flex', alignItems: 'baseline', marginTop: 2 }}>
                     <span className="ticket-big-num">{checkin.streak}</span>
-                    <span className="ticket-big-unit">天</span>
+                    <span className="ticket-big-unit">{L('天', 'd')}</span>
                   </div>
                 </div>
 
@@ -914,20 +1027,23 @@ export default function TicketTab({
                 >
                   {checkin.checkedInToday ? (
                     <>
-                      <Check size={14} /> 已签
+                      <Check size={14} /> {L('已签', 'Done')}
                     </>
                   ) : checkinLoading ? (
-                    '签到中…'
+                    L('签到中…', 'Checking…')
                   ) : (
                     <>
-                      <Sparkles size={14} /> 立即签到
+                      <Sparkles size={14} /> {L('立即签到', 'Check In')}
                     </>
                   )}
                 </button>
               </div>
 
               <div className="ticket-caption">
-                累计打卡 {checkin.totalDays} 天 · 最长连签 {checkin.bestStreak} 天
+                {L(
+                  `累计打卡 ${checkin.totalDays} 天 · 最长连签 ${checkin.bestStreak} 天`,
+                  `Total ${checkin.totalDays}d · Best ${checkin.bestStreak}d`
+                )}
               </div>
             </div>
 
@@ -941,7 +1057,12 @@ export default function TicketTab({
                 }}
               >
                 <span style={{ color: 'var(--text-secondary)' }}>
-                  {lvl.next ? `距 Lv.${lvl.next.level} ${lvl.next.title}` : '已达满级巅峰'}
+                  {lvl.next
+                    ? L(
+                        `距 Lv.${lvl.next.level} ${localizeLevelTitle(lvl.next, lang)}`,
+                        `Next: Lv.${lvl.next.level} ${localizeLevelTitle(lvl.next, lang)}`
+                      )
+                    : L('已达满级巅峰', 'Max Level Reached')}
                 </span>
                 <span style={{ fontWeight: 700 }}>
                   {lvl.next ? `${checkin.points} / ${lvl.next.minXp}` : `${checkin.points}`}
@@ -968,24 +1089,24 @@ export default function TicketTab({
                   cursor: 'pointer',
                 }}
               >
-                <span>全部等级与规则</span>
+                <span>{L('全部等级与规则', 'Levels & Rules')}</span>
                 <ChevronRight size={14} />
               </button>
             </div>
           </div>
 
           <div className="ticket-right">
-            <div className="stub-label">等级</div>
+            <div className="stub-label">{L('等级', 'LEVEL')}</div>
             <StubEmblem variant={emblemVariant} size={58} />
             <div className="stub-rank">
               Lv.{lvl.current.level}
               <br />
-              {lvl.current.title}
+              {localizeLevelTitle(lvl.current, lang)}
             </div>
             <div className="stub-sub">
-              {community.currencyName} {checkin.points}
+              {displayCurrency} {checkin.points}
               <br />
-              徽章 {checkin.unlockedBadgeCount}/{checkin.totalBadgeCount}
+              {L('徽章', 'Badges')} {checkin.unlockedBadgeCount}/{checkin.totalBadgeCount}
             </div>
           </div>
         </div>
@@ -994,10 +1115,10 @@ export default function TicketTab({
         <div className="card">
           <div className="card-header" style={{ marginBottom: 4 }}>
             <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Flame size={15} color="var(--accent)" /> 近 7 日打卡足迹
+              <Flame size={15} color="var(--accent)" /> {L('近 7 日打卡足迹', 'Last 7 Days')}
             </span>
             <span className="pill rose">
-              +{community.dailyMinPoints}~{community.dailyMaxPoints} {community.currencyName}/日
+              +{community.dailyMinPoints}~{community.dailyMaxPoints} {displayCurrency}/{L('日', 'day')}
             </span>
           </div>
           <div className="week-strip">
@@ -1006,38 +1127,98 @@ export default function TicketTab({
                 key={d.date}
                 className={`week-day ${d.checked ? 'checked' : ''} ${d.isToday ? 'today' : ''}`}
               >
-                <span>{d.isToday ? '今天' : d.label}</span>
+                <span>{d.isToday ? L('今天', 'Today') : d.label}</span>
                 {d.checked ? <Check size={14} /> : <span style={{ opacity: 0.4 }}>·</span>}
               </div>
             ))}
           </div>
         </div>
+          </div>
 
-        {/* Badges Wall */}
-        <div className="card">
-          <div className="card-header">
-            <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Award size={15} color="var(--accent)" /> 成就徽章墙
-            </span>
-            <span className="stub-label">
-              已点亮 {checkin.unlockedBadgeCount} / {checkin.totalBadgeCount}
-            </span>
-          </div>
-          <div className="badge-grid">
-            {(checkin.badges || []).map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                className={`badge-tile ${b.unlocked ? 'unlocked' : 'locked'}`}
-                style={{ border: 'none', cursor: 'pointer' }}
-                onClick={() => onToast(`${b.icon} ${b.name}：${b.desc}${b.unlocked ? '（已解锁）' : '（未解锁）'}`)}
-              >
-                <div className="badge-emoji">{b.icon}</div>
-                <div className="badge-name">{b.name}</div>
-              </button>
-            ))}
-          </div>
-        </div>
+          <div className="ticket-col-secondary">
+        {/* Badges Wall (customizable visibility via community.showBadges) */}
+        {community.showBadges !== false && (() => {
+          const badgeList = (checkin.badges || []).map((b) => localizeBadge(b, lang));
+          const selectedBadge = badgeList.find((item) => item.id === selectedBadgeId) || null;
+          return (
+            <div className="card">
+              <div className="card-header">
+                <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Award size={15} color="var(--accent)" /> {L('成就徽章墙', 'Achievements')}
+                </span>
+                <span className="stub-label">
+                  {L(
+                    `已点亮 ${checkin.unlockedBadgeCount} / ${checkin.totalBadgeCount}`,
+                    `${checkin.unlockedBadgeCount} / ${checkin.totalBadgeCount}`
+                  )}
+                </span>
+              </div>
+              <div className="badge-grid">
+                {badgeList.map((b) => {
+                  const pct = Number.isFinite(Number(b.progressPct)) ? Number(b.progressPct) : b.unlocked ? 100 : 0;
+                  const active = selectedBadgeId === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`badge-tile ${b.unlocked ? 'unlocked' : 'locked'} ${active ? 'selected' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        haptic('light');
+                        setSelectedBadgeId((cur) => (cur === b.id ? '' : b.id));
+                      }}
+                    >
+                      <div className="badge-medallion">
+                        <AchievementBadgeIcon id={b.id} unlocked={b.unlocked} size={42} />
+                      </div>
+                      <div className="badge-name">{b.name}</div>
+                      <div className="badge-sub">
+                        {b.progressText || (b.unlocked ? L('已点亮', 'Unlocked') : L('未解锁', 'Locked'))}
+                      </div>
+                      <div className="badge-mini-track" aria-hidden="true">
+                        <div className="badge-mini-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedBadge && (
+                <div className="badge-detail-strip" role="status">
+                  <AchievementBadgeIcon id={selectedBadge.id} unlocked={selectedBadge.unlocked} size={48} />
+                  <div className="badge-detail-body">
+                    <div className="badge-detail-head">
+                      <span className="badge-detail-title">{selectedBadge.name}</span>
+                      <span className={`pill ${selectedBadge.unlocked ? 'rose' : ''}`} style={{ fontSize: 10.5, padding: '1px 7px' }}>
+                        {selectedBadge.unlocked
+                          ? L('已点亮', 'Unlocked')
+                          : selectedBadge.progressText || L('进行中', 'In Progress')}
+                      </span>
+                    </div>
+                    <div className="badge-detail-desc">{selectedBadge.desc}</div>
+                    <div className="badge-detail-track">
+                      <div
+                        className="badge-detail-fill"
+                        style={{
+                          width: `${Number.isFinite(Number(selectedBadge.progressPct)) ? Number(selectedBadge.progressPct) : selectedBadge.unlocked ? 100 : 0}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={L('收起徽章详情', 'Close badge detail')}
+                    onClick={() => setSelectedBadgeId('')}
+                    style={{ width: 26, height: 26 }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Points Ledger */}
         <div className="card">
@@ -1055,9 +1236,9 @@ export default function TicketTab({
               cursor: 'pointer',
             }}
           >
-            <span className="card-title">{community.currencyName}明细</span>
+            <span className="card-title">{L(`${displayCurrency}明细`, `${displayCurrency} History`)}</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
-              {showLogs ? '收起' : `最近 ${checkin.logs?.length || 0} 条`}
+              {showLogs ? L('收起', 'Hide') : L(`最近 ${checkin.logs?.length || 0} 条`, `Recent ${checkin.logs?.length || 0}`)}
               <ChevronRight size={14} style={{ transform: showLogs ? 'rotate(90deg)' : 'none', transition: '0.15s' }} />
             </span>
           </button>
@@ -1069,16 +1250,21 @@ export default function TicketTab({
                   <div className="list-row" key={`${log.at}-${idx}`}>
                     <div className="row-main">
                       <div className="row-title" style={{ fontSize: 13 }}>
-                        {log.reason}
+                        {localizeCheckinLogReason(log.reason, lang)}
                       </div>
-                      <div className="row-desc">{log.date} · 余额 {log.balance}</div>
+                      <div className="row-desc">
+                        {log.date} · {L('余额', 'Balance')} {log.balance}
+                      </div>
                     </div>
                     <span className="pill rose">+{log.delta}</span>
                   </div>
                 ))
               ) : (
                 <div className="empty-state" style={{ padding: '14px 0' }}>
-                  暂无明细，点击上方「立即签到」领取今日第一笔{community.currencyName}吧 🌸
+                  {L(
+                    `暂无明细，点击上方「立即签到」领取今日第一笔${displayCurrency}吧 🌸`,
+                    `No entries yet — tap Check In above to earn your first ${displayCurrency} 🌸`
+                  )}
                 </div>
               )}
             </div>
@@ -1090,20 +1276,27 @@ export default function TicketTab({
           <Avatar src={ownerAvatarSrc} name={cardTitle} size="sm" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 14, fontWeight: 700 }}>{cardTitle}</div>
-            <div className="row-desc">{profile.tagline}</div>
+            <div className="row-desc">{displayTagline}</div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button type="button" className="btn btn-soft btn-sm" onClick={openShareSheet}>
-              <Share2 size={13} /> 分享
+              <Share2 size={13} /> {L('分享', 'Share')}
             </button>
             <button type="button" className="btn btn-soft btn-sm" onClick={() => onNavigate('sites')}>
-              小站
+              {L('小站', 'Sites')}
             </button>
           </div>
         </div>
 
         {renderMusicCard()}
-        {renderAdminStatusStrip()}
+          </div>
+          {(isAdmin || showProfilePetCard) && (
+            <div className="ticket-col-admin">
+              {renderAdminStatusStrip()}
+              {renderProfilePetCard()}
+            </div>
+          )}
+        </div>
         {renderVisitCounter()}
         {renderPoweredBy()}
         {renderShareSheet()}
@@ -1115,7 +1308,7 @@ export default function TicketTab({
             <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
               <div className="sheet-handle" />
               <div className="sheet-header">
-                <div className="sheet-title">等级成长体系</div>
+                <div className="sheet-title">{L('等级成长体系', 'Level Progression')}</div>
                 <button className="icon-btn" onClick={() => setShowLevels(false)}>
                   <X size={16} />
                 </button>
@@ -1127,11 +1320,11 @@ export default function TicketTab({
                     <div className="list-row" key={item.level}>
                       <div className="row-main">
                         <div className="row-title">
-                          <span>Lv.{item.level} {item.title}</span>
-                          {isCurrent && <span className="pill rose">当前等级</span>}
+                          <span>Lv.{item.level} {localizeLevelTitle(item, lang)}</span>
+                          {isCurrent && <span className="pill rose">{L('当前等级', 'Current')}</span>}
                         </div>
                         <div className="row-desc">
-                          达到 {item.minXp} {community.currencyName} 解锁
+                          {L(`达到 ${item.minXp} ${displayCurrency} 解锁`, `Unlocks at ${item.minXp} ${displayCurrency}`)}
                         </div>
                       </div>
                       <span
@@ -1154,9 +1347,14 @@ export default function TicketTab({
   }
 
   // --- Mode A: Clean Personal Card Ticket Stub (Default for @Rose202_bot) ---
+  const hasSecondaryCards = Boolean(
+    (profile.socials?.length || 0) > 0 || musicTracks.length > 0 || etiquetteLines.length > 0
+  );
 
   return (
     <>
+      <div className={`ticket-layout ${hasSecondaryCards ? '' : 'single-col'}`}>
+        <div className="ticket-col-primary">
       <div className="ticket-card">
         <div className="ticket-left">
           <div>
@@ -1172,7 +1370,7 @@ export default function TicketTab({
                 <button
                   type="button"
                   className={`pill ${statusToneClass} status-pill-btn`}
-                  title="点击快捷切换状态与场景预设"
+                  title={L('点击快捷切换状态与场景预设', 'Tap to switch status & scene presets')}
                   onClick={openStatusSheet}
                 >
                   {statusStickerUrl ? (
@@ -1180,7 +1378,7 @@ export default function TicketTab({
                   ) : (
                     <span className="dot" />
                   )}
-                  <span>{profile.statusText || '在线'}</span>
+                  <span>{displayStatusText || L('在线', 'Online')}</span>
                   <ChevronDown size={11} style={{ opacity: 0.7 }} />
                 </button>
               ) : (
@@ -1190,13 +1388,13 @@ export default function TicketTab({
                   ) : (
                     <span className="dot" />
                   )}
-                  <span>{profile.statusText || '在线'}</span>
+                  <span>{displayStatusText || L('在线', 'Online')}</span>
                 </span>
               )}
             </div>
 
             <div className="ticket-caption" style={{ marginTop: 10 }}>
-              {profile.tagline}
+              {displayTagline}
             </div>
 
             {parsedTags.length > 0 && (
@@ -1212,29 +1410,31 @@ export default function TicketTab({
 
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
             <button className="btn btn-primary btn-sm" disabled={openingPm} onClick={openBotPm}>
-              <MessageCircle size={14} /> {openingPm ? '正在打开对话…' : '发私信'}
+              <MessageCircle size={14} /> {openingPm ? L('正在打开对话…', 'Opening…') : L('发私信', 'Message')}
             </button>
             {rawHandle && rawHandle !== '@your_bot' && (
               <button
                 className="btn btn-soft btn-sm"
-                onClick={() => handleCopy(rawHandle, '账号')}
+                onClick={() => handleCopy(rawHandle, L('账号', 'handle'))}
               >
-                <Copy size={13} /> 复制账号
+                <Copy size={13} /> {L('复制账号', 'Copy ID')}
               </button>
             )}
             <button type="button" className="btn btn-soft btn-sm" onClick={openShareSheet}>
-              <Share2 size={13} /> 分享名片
+              <Share2 size={13} /> {L('分享名片', 'Share')}
             </button>
           </div>
 
           {!isAdmin && bot?.pmVerificationRequired && (
-            <div className="pm-verify-hint">🛡️ 首次私聊需 3 秒简单人机验证</div>
+            <div className="pm-verify-hint">
+              🛡️ {L('首次私聊需 3 秒简单人机验证', 'Quick 3-sec verification on first message')}
+            </div>
           )}
         </div>
 
         <div className="ticket-right">
-          {String(profile.ownerTag || '').trim() && (
-            <div className="stub-label">{String(profile.ownerTag).trim()}</div>
+          {String(displayOwnerTag || '').trim() && (
+            <div className="stub-label">{String(displayOwnerTag).trim()}</div>
           )}
           <TicketEmblem emblem={profile.emblem} size={64} />
           {String(profile.badgeTitle || '').trim() && (
@@ -1261,12 +1461,15 @@ export default function TicketTab({
           🌸 {profile.notice}
         </div>
       )}
+        </div>
 
+      {hasSecondaryCards && (
+        <div className="ticket-col-secondary">
       {/* Social Links Card */}
       {profile.socials?.length > 0 && (
         <div className="card">
           <div className="card-header">
-            <span className="card-title">联系与社交</span>
+            <span className="card-title">{L('联系与社交', 'Links & Social')}</span>
           </div>
           {profile.socials.map((item, idx) => (
             <div
@@ -1303,7 +1506,7 @@ export default function TicketTab({
           <div className="card-header" style={{ marginBottom: 10 }}>
             <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <HeartHandshake size={15} color="var(--accent)" />
-              {profile.noteTitle || '来信礼仪'}
+              {displayNoteTitle}
             </span>
           </div>
 
@@ -1317,9 +1520,17 @@ export default function TicketTab({
           </div>
         </div>
       )}
+        </div>
+      )}
 
-      {/* Admin-only single-line protection / pending-review status strip */}
-      {renderAdminStatusStrip()}
+      {/* Admin-only single-line protection / pending-review status strip + Pet / Turntable companion */}
+      {(isAdmin || showProfilePetCard) && (
+        <div className="ticket-col-admin">
+          {renderAdminStatusStrip()}
+          {renderProfilePetCard()}
+        </div>
+      )}
+      </div>
 
       {renderVisitCounter()}
       {renderPoweredBy()}
@@ -1329,3 +1540,5 @@ export default function TicketTab({
     </>
   );
 }
+
+export default React.memo(TicketTab);

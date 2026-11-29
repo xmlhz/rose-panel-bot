@@ -1,3 +1,4 @@
+import { getCurrentLang } from './i18n.jsx';
 import { getTelegramInitData } from './telegram.js';
 
 let devRole = 'admin';
@@ -42,7 +43,9 @@ export async function apiRequest(path, requestOptions = {}) {
         options.body && !isForm && typeof options.body !== 'string' ? JSON.stringify(options.body) : options.body,
     });
   } catch (err) {
-    if (controller?.signal.aborted) throw new Error('请求超时，请稍后重试');
+    if (controller?.signal.aborted) {
+      throw new Error(getCurrentLang() === 'en' ? 'Request timed out, please try again' : '请求超时，请稍后重试');
+    }
     throw err;
   } finally {
     if (timer) clearTimeout(timer);
@@ -50,7 +53,9 @@ export async function apiRequest(path, requestOptions = {}) {
 
   const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+    throw new Error(
+      data.error || (getCurrentLang() === 'en' ? `Request failed (${res.status})` : `请求失败 (${res.status})`)
+    );
   }
   return data;
 }
@@ -68,27 +73,35 @@ export function formatSpeed(bytesPerSec = 0) {
   return `${formatBytes(bytesPerSec)}/s`;
 }
 
-export function formatUptime(seconds = 0) {
+export function formatUptime(seconds = 0, lang = getCurrentLang()) {
   const s = Number(seconds) || 0;
-  if (s <= 0) return '离线';
+  const isEn = lang === 'en';
+  if (s <= 0) return isEn ? 'Offline' : '离线';
   const days = Math.floor(s / 86400);
   const hours = Math.floor((s % 86400) / 3600);
-  if (days > 0) return `在线 ${days} 天 ${hours} 时`;
+  if (days > 0) return isEn ? `Up ${days}d ${hours}h` : `在线 ${days} 天 ${hours} 时`;
   const mins = Math.floor((s % 3600) / 60);
-  if (hours > 0) return `在线 ${hours} 时 ${mins} 分`;
-  return `在线 ${mins} 分`;
+  if (hours > 0) return isEn ? `Up ${hours}h ${mins}m` : `在线 ${hours} 时 ${mins} 分`;
+  return isEn ? `Up ${mins}m` : `在线 ${mins} 分`;
 }
 
-export function formatTimeAgo(isoString) {
-  if (!isoString) return '未知';
+export function formatTimeAgo(isoString, lang = getCurrentLang()) {
+  const isEn = lang === 'en';
+  if (!isoString) return isEn ? 'Unknown' : '未知';
   const ts = Date.parse(isoString);
-  if (Number.isNaN(ts)) return '未知';
+  if (Number.isNaN(ts)) return isEn ? 'Unknown' : '未知';
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return '刚刚';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 60) return isEn ? 'Just now' : '刚刚';
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    return isEn ? `${mins}m ago` : `${mins} 分钟前`;
+  }
+  if (diffSec < 86400) {
+    const hrs = Math.floor(diffSec / 3600);
+    return isEn ? `${hrs}h ago` : `${hrs} 小时前`;
+  }
   const days = Math.floor(diffSec / 86400);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30) return isEn ? `${days}d ago` : `${days} 天前`;
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

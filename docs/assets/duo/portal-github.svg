@@ -1,0 +1,22 @@
+<svg width="216" height="56" viewBox="0 0 216 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ghBg" x1="0" y1="0" x2="216" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF9FB"/>
+      <stop offset="100%" stop-color="#FCEAF0"/>
+    </linearGradient>
+    <linearGradient id="ghIcon" x1="0" y1="0" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#33232B"/>
+      <stop offset="100%" stop-color="#1A1216"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="214" height="54" rx="15" fill="url(#ghBg)" stroke="#E56B92" stroke-opacity="0.34" stroke-width="1.35"/>
+  <g transform="translate(11, 11)">
+    <rect width="34" height="34" rx="10" fill="url(#ghIcon)"/>
+    <path transform="translate(6.8, 6.8) scale(0.85)" fill="#FFFFFF" fill-rule="evenodd" clip-rule="evenodd" d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12C1.5 16.65 4.5 20.58 8.68 21.97C9.2 22.07 9.4 21.74 9.4 21.46C9.4 21.21 9.39 20.38 9.39 19.5C6.46 20.13 5.85 18.26 5.85 18.26C5.37 17.04 4.68 16.72 4.68 16.72C3.73 16.07 4.75 16.08 4.75 16.08C5.8 16.16 6.36 17.16 6.36 17.16C7.3 18.77 8.82 18.31 9.43 18.04C9.52 17.36 9.8 16.9 10.1 16.63C7.76 16.37 5.31 15.46 5.31 11.43C5.31 10.28 5.72 9.34 6.4 8.61C6.29 8.34 5.93 7.26 6.5 5.8C6.5 5.8 7.38 5.52 9.39 6.88C10.23 6.65 11.12 6.53 12 6.53C12.88 6.53 13.77 6.65 14.61 6.88C16.62 5.52 17.5 5.8 17.5 5.8C18.07 7.26 17.71 8.34 17.6 8.61C18.28 9.34 18.69 10.28 18.69 11.43C18.69 15.47 16.23 16.36 13.89 16.62C14.27 16.95 14.6 17.59 14.6 18.58C14.6 19.99 14.59 21.13 14.59 21.46C14.59 21.74 14.78 22.08 15.32 21.97C19.5 20.58 22.5 16.65 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="54" y="25.5" font-size="13.5" font-weight="800" fill="#1E1619">GitHub 开源仓库</text>
+    <text x="54" y="41" font-size="10.5" font-weight="500" fill="#8C5266">完整部署教程 · 源码</text>
+    <text x="202" y="33" text-anchor="end" font-size="14" font-weight="700" fill="#A32952">↗</text>
+  </g>
+</svg>

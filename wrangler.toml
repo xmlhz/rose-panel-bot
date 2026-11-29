@@ -7,7 +7,7 @@ keep_vars = true
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/", "/api/*", "/webhook", "/setup", "/health", "/verify", "/verify-submit"]
+run_worker_first = ["/", "/api/*", "/webhook", "/setup", "/health", "/verify", "/verify-refresh", "/verify-submit"]
 
 [[kv_namespaces]]
 binding = "TOPIC_MAP"

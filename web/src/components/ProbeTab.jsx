@@ -9,7 +9,10 @@ import {
   Settings,
 } from 'lucide-react';
 import { apiRequest, formatBytes, formatSpeed, formatUptime } from '../lib/api.js';
+import { useI18n } from '../lib/i18n.jsx';
 import { openExternalUrl } from '../lib/telegram.js';
+
+const ALL_GROUP = '__all__';
 
 function meterTone(pct) {
   if (pct >= 90) return 'danger';
@@ -56,20 +59,25 @@ function pickBestLatencyLine(latency) {
 }
 
 export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast }) {
+  const { lang, L } = useI18n();
   const [probe, setProbe] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedGroup, setSelectedGroup] = useState('全部');
+  const [selectedGroup, setSelectedGroup] = useState(ALL_GROUP);
   const [expandedId, setExpandedId] = useState(null);
 
   const loadProbe = async (force = false) => {
     try {
       if (force) setRefreshing(true);
       else setLoading(true);
+      setLoadError('');
       const res = await apiRequest(`/api/probe${force ? '?force=1' : ''}`);
       setProbe(res);
     } catch (err) {
-      onToast(err.message);
+      const msg = err?.message || L('探针接口请求失败，请稍后重试', 'Failed to fetch probe status, please retry');
+      setLoadError(msg);
+      onToast(msg);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -95,11 +103,17 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
     nodes.forEach((n) => {
       if (n.group) set.add(n.group);
     });
-    return ['全部', ...Array.from(set)];
+    return [ALL_GROUP, ...Array.from(set)];
   }, [nodes]);
 
+  useEffect(() => {
+    if (selectedGroup !== ALL_GROUP && !groups.includes(selectedGroup)) {
+      setSelectedGroup(ALL_GROUP);
+    }
+  }, [groups, selectedGroup]);
+
   const filteredNodes = useMemo(() => {
-    if (selectedGroup === '全部') return nodes;
+    if (selectedGroup === ALL_GROUP) return nodes;
     return nodes.filter((n) => n.group === selectedGroup);
   }, [nodes, selectedGroup]);
 
@@ -110,7 +124,36 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
     return (
       <div className="card empty-state">
         <RefreshCw size={22} className="spin" color="var(--accent)" />
-        <div style={{ marginTop: 10 }}>正在拉取探针节点状态…</div>
+        <div style={{ marginTop: 10 }}>{L('正在拉取探针节点状态…', 'Fetching server nodes…')}</div>
+      </div>
+    );
+  }
+
+  if (loadError && !probe) {
+    return (
+      <div className="card empty-state">
+        <div style={{ fontSize: 28, marginBottom: 8 }}>⚠️</div>
+        <div style={{ fontWeight: 700, color: 'var(--text)', fontSize: 15 }}>
+          {L('探针状态拉取失败', 'Failed to Load Probe Status')}
+        </div>
+        <div style={{ marginTop: 6, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+          {loadError}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 14 }}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={refreshing}
+            onClick={() => loadProbe(true)}
+          >
+            <RefreshCw size={13} className={refreshing ? 'spin' : ''} /> {L('点击重试', 'Retry')}
+          </button>
+          {isAdmin && (
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => onOpenSettings('probe')}>
+              {L('检查探针配置', 'Check Probe Settings')}
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -120,15 +163,18 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
       <div className="card empty-state">
         <div style={{ fontSize: 30, marginBottom: 8 }}>📡</div>
         <div style={{ fontWeight: 700, color: 'var(--text)', fontSize: 15 }}>
-          尚未配置节点探针
+          {L('尚未配置节点探针', 'Server Probe Not Configured')}
         </div>
         <div style={{ marginTop: 6, lineHeight: 1.5 }}>
-          支持 Komari、哪吒探针 (v1/v0)、NodeGet (NodeSeek 探针)，以及极简 / CF 等通用 JSON 探针。
+          {L(
+            '支持 Komari、哪吒探针 (v1/v0)、NodeGet (NodeSeek 探针)，以及极简 / CF 等通用 JSON 探针。',
+            'Supports Komari, Nezha (v1/v0), NodeGet (NodeSeek), and generic JSON probes.'
+          )}
         </div>
         {isAdmin && (
           <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 14 }}>
             <button className="btn btn-primary btn-sm" onClick={() => onOpenSettings('probe')}>
-              <Settings size={14} /> 立即配置探针
+              <Settings size={14} /> {L('立即配置探针', 'Configure Probe')}
             </button>
           </div>
         )}
@@ -146,11 +192,11 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
               {summary.online}
             </span>
             <span style={{ fontSize: 13, color: 'var(--text-muted)', marginLeft: 3 }}>
-              / {summary.total} 台
+              / {summary.total} {L('台', 'nodes')}
             </span>
           </div>
 
-          <div className="segment-bar" aria-label="在线节点比例">
+          <div className="segment-bar" aria-label={L('在线节点比例', 'Online nodes ratio')}>
             {Array.from({ length: 10 }, (_, idx) => (
               <span key={idx} className={`segment-pill ${idx < filledSegments ? 'filled' : ''}`} />
             ))}
@@ -158,7 +204,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
 
           <button
             className="icon-btn accent"
-            title="刷新探针"
+            title={L('刷新探针', 'Refresh probe')}
             disabled={refreshing}
             onClick={() => loadProbe(true)}
           >
@@ -177,8 +223,8 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
           }}
         >
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <span className="pill">平均 CPU {summary.avgCpu}%</span>
-            <span className="pill">内存 {summary.ramUsage}%</span>
+            <span className="pill">{L('平均 CPU', 'Avg CPU')} {summary.avgCpu}%</span>
+            <span className="pill">{L('内存', 'RAM')} {summary.ramUsage}%</span>
             <span className="pill rose">
               <ArrowUp size={11} /> {formatSpeed(summary.totalNetUp)}
               <span style={{ opacity: 0.45 }}>·</span>
@@ -191,7 +237,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
               className="btn btn-soft btn-sm"
               onClick={() => openExternalUrl(probe.publicUrl)}
             >
-              完整探针 <ExternalLink size={12} />
+              {L('完整探针', 'Full Dashboard')} <ExternalLink size={12} />
             </button>
           )}
         </div>
@@ -210,14 +256,14 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
               justifyContent: 'space-between',
             }}
           >
-            <span>当前为演示节点数据</span>
+            <span>{L('当前为演示节点数据', 'Showing demo node data')}</span>
             {isAdmin && (
               <button
                 className="btn btn-sm"
                 style={{ background: 'transparent', color: 'var(--amber)', padding: '2px 6px' }}
                 onClick={() => onOpenSettings('probe')}
               >
-                去配置真实地址 →
+                {L('去配置真实地址 →', 'Set Live URL →')}
               </button>
             )}
           </div>
@@ -248,7 +294,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
               className={`chip ${selectedGroup === g ? 'active' : ''}`}
               onClick={() => setSelectedGroup(g)}
             >
-              {g}
+              {g === ALL_GROUP ? L('全部', 'All') : g}
             </button>
           ))}
         </div>
@@ -258,10 +304,11 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
       {filteredNodes.length === 0 ? (
         <div className="card empty-state">
           <Server size={24} style={{ opacity: 0.5 }} />
-          <div style={{ marginTop: 8 }}>暂无可展示的节点数据</div>
+          <div style={{ marginTop: 8 }}>{L('暂无可展示的节点数据', 'No nodes available')}</div>
         </div>
       ) : (
-        filteredNodes.map((node) => {
+        <div className="probe-node-grid">
+        {filteredNodes.map((node) => {
           const isOpen = expandedId === node.uuid;
           const latencyLines = Array.isArray(node.latency) ? node.latency : [];
           const bestLatency = pickBestLatencyLine(latencyLines);
@@ -291,9 +338,9 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                     </div>
                     <div className="row-desc" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <span style={{ color: node.online ? 'var(--green)' : 'var(--red)', fontWeight: 600, flexShrink: 0 }}>
-                        ● {node.online ? '在线' : '离线'}
+                        ● {node.online ? L('在线', 'Online') : L('离线', 'Offline')}
                       </span>
-                      {node.online && <span style={{ flexShrink: 0 }}>· {formatUptime(node.uptime)}</span>}
+                      {node.online && <span style={{ flexShrink: 0 }}>· {formatUptime(node.uptime, lang)}</span>}
                       {node.os && (
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           · {node.os}
@@ -307,7 +354,10 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                   {bestLatency && (
                     <span
                       className={`latency-summary-pill ${latencyTone(bestLatency.avg, bestLatency.loss)}`}
-                      title={`最低平均延迟：${bestLatency.name} ${bestLatency.avg} ms`}
+                      title={L(
+                        `最低平均延迟：${bestLatency.name} ${bestLatency.avg} ms`,
+                        `Lowest avg latency: ${bestLatency.name} ${bestLatency.avg} ms`
+                      )}
                     >
                       📶 {bestLatency.avg} ms
                     </span>
@@ -340,7 +390,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
 
                 <div className="metric-box">
                   <div className="metric-top">
-                    <span>内存</span>
+                    <span>{L('内存', 'RAM')}</span>
                     <span className="metric-val">{node.ramUsage}%</span>
                   </div>
                   <div className="progress-track">
@@ -353,7 +403,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
 
                 <div className="metric-box">
                   <div className="metric-top">
-                    <span>硬盘</span>
+                    <span>{L('硬盘', 'Disk')}</span>
                     <span className="metric-val">{node.diskUsage}%</span>
                   </div>
                   <div className="progress-track">
@@ -372,7 +422,10 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                     const minLabel = noValidSample ? '—' : formatLatencyMs(line.min);
                     const maxLabel = noValidSample ? '—' : formatLatencyMs(line.max);
                     const latestLabel = noValidSample ? '—' : formatLatencyMs(line.latest);
-                    const detailText = `最低 ${minLabel} / 最高 ${maxLabel} / 最近 ${latestLabel}`;
+                    const detailText = L(
+                      `最低 ${minLabel} / 最高 ${maxLabel} / 最近 ${latestLabel}`,
+                      `Min ${minLabel} / Max ${maxLabel} / Last ${latestLabel}`
+                    );
                     return (
                       <div className="latency-row" key={`${line.name}-${idx}`} title={detailText}>
                         <div className="latency-row-main">
@@ -382,13 +435,16 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                               {formatAvgLatency(line)}
                             </span>
                             <span className={`latency-loss ${lossTone(line.loss)}`}>
-                              丢包 {line.loss}%
+                              {L(`丢包 ${line.loss}%`, `Loss ${line.loss}%`)}
                             </span>
                           </div>
                         </div>
                         {isOpen && (
                           <div className="latency-row-detail">
-                            最低 {minLabel} · 最高 {maxLabel} · 最近 {latestLabel}
+                            {L(
+                              `最低 ${minLabel} · 最高 ${maxLabel} · 最近 ${latestLabel}`,
+                              `Min ${minLabel} · Max ${maxLabel} · Last ${latestLabel}`
+                            )}
                           </div>
                         )}
                       </div>
@@ -411,7 +467,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                   ↑ {formatSpeed(node.netUp)} · ↓ {formatSpeed(node.netDown)}
                 </span>
                 <span style={{ color: 'var(--text-muted)' }}>
-                  总计 ↑{formatBytes(node.totalUp)} / ↓{formatBytes(node.totalDown)}
+                  {L('总计', 'Total')} ↑{formatBytes(node.totalUp)} / ↓{formatBytes(node.totalDown)}
                 </span>
               </div>
 
@@ -428,19 +484,20 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                     gap: 8,
                   }}
                 >
-                  <div>处理器：{node.cpuName || `${node.cpuCores || '?'} Cores`}</div>
-                  <div>架构：{node.arch || '未知'} {node.virtualization ? `(${node.virtualization})` : ''}</div>
-                  <div>内存：{formatBytes(node.ramUsed)} / {formatBytes(node.ramTotal)}</div>
-                  <div>硬盘：{formatBytes(node.diskUsed)} / {formatBytes(node.diskTotal)}</div>
-                  <div>Load1：{node.load1}</div>
+                  <div>{L('处理器：', 'CPU: ')}{node.cpuName || `${node.cpuCores || '?'} Cores`}</div>
+                  <div>{L('架构：', 'Arch: ')}{node.arch || L('未知', 'Unknown')} {node.virtualization ? `(${node.virtualization})` : ''}</div>
+                  <div>{L('内存：', 'RAM: ')}{formatBytes(node.ramUsed)} / {formatBytes(node.ramTotal)}</div>
+                  <div>{L('硬盘：', 'Disk: ')}{formatBytes(node.diskUsed)} / {formatBytes(node.diskTotal)}</div>
+                  <div>Load1: {node.load1}</div>
                   <div>
-                    标签：{node.tags?.length ? node.tags.join(' · ') : '无'}
+                    {L('标签：', 'Tags: ')}{node.tags?.length ? node.tags.join(' · ') : L('无', 'None')}
                   </div>
                 </div>
               )}
             </div>
           );
-        })
+        })}
+        </div>
       )}
     </>
   );

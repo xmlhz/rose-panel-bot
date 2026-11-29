@@ -8,31 +8,37 @@ export const KEYWORD_PRESET_GROUPS = [
   {
     id: 'crypto',
     label: '💰 币圈投资',
+    labelEn: '💰 Crypto Scams',
     keywords: ['USDT返利', '稳赚不赔', '带单', '合约喊单', '空投领取'],
   },
   {
     id: 'gambling',
     label: '🎰 博彩',
+    labelEn: '🎰 Gambling',
     keywords: ['菠菜', '博彩', '彩票计划', '百家乐', '充值返水'],
   },
   {
     id: 'parttime',
     label: '💼 兼职刷单',
+    labelEn: '💼 Fake Jobs',
     keywords: ['日结兼职', '刷单', '点赞赚钱', '手机兼职', '宝妈兼职'],
   },
   {
     id: 'promo',
     label: '📢 引流推广',
+    labelEn: '📢 Spam Promo',
     keywords: ['加微信领取', '免费送粉', '互粉', '涨粉'],
   },
   {
     id: 'adult',
     label: '🔞 色情',
+    labelEn: '🔞 Adult Spam',
     keywords: ['约炮', '同城约', '福利视频', '裸聊'],
   },
   {
     id: 'english',
     label: '🌐 英文广告',
+    labelEn: '🌐 English Ads',
     keywords: ['earn money fast', 'crypto signal', 'investment opportunity', 'forex signal'],
   },
 ];

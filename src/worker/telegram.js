@@ -273,3 +273,185 @@ export async function handleSignedMediaProxy(env, fileId) {
     return new Response(null, { status: 404 });
   }
 }
+
+const MAX_TG_AUDIO_STREAM_BYTES = 20 * 1024 * 1024;
+const MUSIC_FILE_PATH_TTL_MS = 45 * 60 * 1000;
+const musicFilePathCache = new Map();
+
+export function clearMusicFilePathCache() {
+  musicFilePathCache.clear();
+}
+
+export function resolveAudioMimeType(filePath = '', upstreamContentType = '') {
+  const lower = String(filePath || '').toLowerCase();
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.m4a') || lower.endsWith('.mp4') || lower.endsWith('.m4b')) return 'audio/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.opus')) return 'audio/ogg; codecs=opus';
+  if (lower.endsWith('.ogg') || lower.endsWith('.oga')) return 'audio/ogg';
+  if (lower.endsWith('.webm')) return 'audio/webm';
+  const cleanUpstream = String(upstreamContentType || '').split(';')[0].trim().toLowerCase();
+  if (cleanUpstream.startsWith('audio/')) return cleanUpstream;
+  return 'audio/mpeg';
+}
+
+function getCachedMusicFileMeta(fileId) {
+  const entry = musicFilePathCache.get(fileId);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    musicFilePathCache.delete(fileId);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedMusicFileMeta(fileId, filePath, fileSize = 0) {
+  if (musicFilePathCache.size >= 64) {
+    const oldestKey = musicFilePathCache.keys().next().value;
+    if (oldestKey) musicFilePathCache.delete(oldestKey);
+  }
+  musicFilePathCache.set(fileId, {
+    filePath,
+    fileSize: Number(fileSize) || 0,
+    expiresAt: Date.now() + MUSIC_FILE_PATH_TTL_MS,
+  });
+}
+
+async function resolveTelegramAudioFileMeta(env, fileId, { bypassCache = false } = {}) {
+  if (!bypassCache) {
+    const cached = getCachedMusicFileMeta(fileId);
+    if (cached) return { ok: true, filePath: cached.filePath, fileSize: cached.fileSize };
+  }
+  let fileInfo;
+  try {
+    fileInfo = await tgCall(env, 'getFile', { file_id: fileId });
+  } catch (err) {
+    const desc = String(err?.message || err?.response?.description || '');
+    if (/file is too big|too large/i.test(desc)) {
+      return { ok: false, status: 413, code: 'FILE_TOO_LARGE', error: '该曲目超过 20MB 试听上限，请点「私聊听」收听原音质' };
+    }
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: '音频文件暂不可用' };
+  }
+  if (!fileInfo?.ok) {
+    const desc = String(fileInfo?.description || '');
+    if (/file is too big|too large/i.test(desc)) {
+      return { ok: false, status: 413, code: 'FILE_TOO_LARGE', error: '该曲目超过 20MB 试听上限，请点「私聊听」收听原音质' };
+    }
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: '音频文件暂不可用' };
+  }
+  const filePath = String(fileInfo.result?.file_path || '').trim();
+  const fileSize = Number(fileInfo.result?.file_size) || 0;
+  if (!filePath) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: '音频文件路径不可用' };
+  }
+  if (fileSize > MAX_TG_AUDIO_STREAM_BYTES) {
+    return { ok: false, status: 413, code: 'FILE_TOO_LARGE', error: '该曲目超过 20MB 试听上限，请点「私聊听」收听原音质' };
+  }
+  setCachedMusicFileMeta(fileId, filePath, fileSize);
+  return { ok: true, filePath, fileSize };
+}
+
+/**
+ * Streams an owner-curated Telegram audio track to Mini App <audio> elements with
+ * HTTP Range / 206 Partial Content passthrough and iOS-safe MIME normalization.
+ * BOT_TOKEN and raw Telegram file_id never leave the Worker.
+ */
+export async function handleMusicStreamProxy(request, env, track) {
+  const fileId = String(track?.fileId || '').trim();
+  if (!env?.BOT_TOKEN || !/^[A-Za-z0-9_-]{16,256}$/.test(fileId)) {
+    return new Response(JSON.stringify({ ok: false, code: 'NOT_FOUND', error: '音频不可用' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  const method = String(request?.method || 'GET').toUpperCase() === 'HEAD' ? 'HEAD' : 'GET';
+  const rawRange = request?.headers?.get?.('Range') || '';
+  const safeRange = /^bytes=(\d+-\d*|-\d+)$/i.test(rawRange.trim()) ? rawRange.trim() : '';
+
+  try {
+    let resolved = await resolveTelegramAudioFileMeta(env, fileId, { bypassCache: false });
+    if (!resolved.ok) {
+      const errHeaders = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      };
+      if (resolved.code) errHeaders['X-Audio-Reason'] = resolved.code;
+      return new Response(
+        method === 'HEAD' ? null : JSON.stringify({ ok: false, code: resolved.code, error: resolved.error }),
+        {
+          status: resolved.status || 404,
+          headers: errHeaders,
+        }
+      );
+    }
+
+    // Answer HEAD directly from getFile metadata so clients never hit a 405 from Telegram file CDN
+    if (method === 'HEAD') {
+      const headHeaders = new Headers();
+      headHeaders.set('Content-Type', resolveAudioMimeType(resolved.filePath, ''));
+      headHeaders.set('Accept-Ranges', 'bytes');
+      if (resolved.fileSize > 0) {
+        headHeaders.set('Content-Length', String(resolved.fileSize));
+      }
+      headHeaders.set('Cache-Control', 'private, max-age=1800');
+      headHeaders.set('X-Content-Type-Options', 'nosniff');
+      return new Response(null, { status: 200, headers: headHeaders });
+    }
+
+    const fetchUpstream = (filePath) => {
+      const upstreamHeaders = {};
+      if (safeRange) upstreamHeaders.Range = safeRange;
+      return fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${filePath}`, {
+        method,
+        headers: upstreamHeaders,
+      });
+    };
+
+    let upstream = await fetchUpstream(resolved.filePath);
+    if ((upstream.status === 404 || upstream.status === 410) && getCachedMusicFileMeta(fileId)) {
+      musicFilePathCache.delete(fileId);
+      resolved = await resolveTelegramAudioFileMeta(env, fileId, { bypassCache: true });
+      if (!resolved.ok) {
+        return new Response(JSON.stringify({ ok: false, code: resolved.code, error: resolved.error }), {
+          status: resolved.status || 404,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+      }
+      upstream = await fetchUpstream(resolved.filePath);
+    }
+
+    if (!upstream.ok && upstream.status !== 206 && upstream.status !== 416) {
+      return new Response(JSON.stringify({ ok: false, code: 'UPSTREAM_ERROR', error: '音频流拉取失败' }), {
+        status: upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    const outHeaders = new Headers();
+    outHeaders.set('Content-Type', resolveAudioMimeType(resolved.filePath, upstream.headers.get('Content-Type')));
+    outHeaders.set('Accept-Ranges', 'bytes');
+    outHeaders.set('Cache-Control', 'private, max-age=1800');
+    outHeaders.set('X-Content-Type-Options', 'nosniff');
+
+    const contentRange = upstream.headers.get('Content-Range');
+    if (contentRange) outHeaders.set('Content-Range', contentRange);
+    const contentLength = upstream.headers.get('Content-Length');
+    if (contentLength) outHeaders.set('Content-Length', contentLength);
+    else if (upstream.status === 200 && resolved.fileSize > 0) {
+      outHeaders.set('Content-Length', String(resolved.fileSize));
+    }
+
+    return new Response(method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    });
+  } catch {
+    return new Response(JSON.stringify({ ok: false, code: 'STREAM_ERROR', error: '音频流连接异常' }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+}

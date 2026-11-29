@@ -1,15 +1,28 @@
 import React, { useEffect } from 'react';
 import { Clock, Copy, ExternalLink, IdCard, Server, ShieldCheck, X } from 'lucide-react';
+import { useI18n } from '../lib/i18n.jsx';
 import { copyText, haptic, openExternalUrl } from '../lib/telegram.js';
-import { DEPLOY_GUIDE_URL } from './WhatsNewModal.jsx';
-
-const HIGHLIGHTS = [
-  { icon: IdCard, text: '玫瑰瓷风格的个人名片和分享海报' },
-  { icon: ShieldCheck, text: '带四层防骚扰的私信助手' },
-  { icon: Server, text: '支持 Komari、哪吒等探针的节点面板' },
-];
+import { DEPLOY_GUIDE_URL, DEPLOY_GUIDE_URL_EN } from './WhatsNewModal.jsx';
 
 export default function GetSameCardModal({ onClose, onToast }) {
+  const { isEn, L } = useI18n();
+  const guideUrl = isEn ? DEPLOY_GUIDE_URL_EN : DEPLOY_GUIDE_URL;
+
+  const highlights = [
+    {
+      icon: IdCard,
+      text: L('玫瑰瓷风格的个人名片和分享海报', 'Porcelain-styled personal card & shareable QR poster'),
+    },
+    {
+      icon: ShieldCheck,
+      text: L('带五层防骚扰的私信助手', 'Bidirectional PM assistant with 5-layer anti-spam shield'),
+    },
+    {
+      icon: Server,
+      text: L('支持 Komari、哪吒等探针的节点面板', 'Server monitor supporting Komari, Nezha, NodeGet & JSON'),
+    },
+  ];
+
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose?.();
@@ -20,12 +33,16 @@ export default function GetSameCardModal({ onClose, onToast }) {
 
   const handleOpenGuide = () => {
     haptic('medium');
-    openExternalUrl(DEPLOY_GUIDE_URL);
+    openExternalUrl(guideUrl);
   };
 
   const handleCopyGuide = async () => {
-    const ok = await copyText(DEPLOY_GUIDE_URL);
-    onToast?.(ok ? '已复制，可以在电脑上打开' : '复制失败');
+    const ok = await copyText(guideUrl);
+    onToast?.(
+      ok
+        ? L('已复制，可以在电脑上打开', 'Copied — you can open it on your computer')
+        : L('复制失败', 'Copy failed')
+    );
   };
 
   return (
@@ -34,17 +51,17 @@ export default function GetSameCardModal({ onClose, onToast }) {
         className="whatsnew-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="做一张属于你的名片"
+        aria-label={L('做一张属于你的名片', 'Create your own card')}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="whatsnew-head get-same-head">
           <div className="whatsnew-title">
-            <span>🌹 做一张属于你的名片</span>
+            <span>🌹 {L('做一张属于你的名片', 'Create Your Own Card')}</span>
           </div>
           <button
             type="button"
             className="icon-btn"
-            aria-label="关闭"
+            aria-label={L('关闭', 'Close')}
             onClick={onClose}
           >
             <X size={16} />
@@ -53,11 +70,14 @@ export default function GetSameCardModal({ onClose, onToast }) {
 
         <div className="whatsnew-body get-same-body">
           <p className="get-same-intro">
-            在 Telegram 里拥有自己的个人名片、私信助手和节点探针，免费部署在 Cloudflare 上。
+            {L(
+              '在 Telegram 里拥有自己的个人名片、私信助手和节点探针，免费部署在 Cloudflare 上。',
+              'Host your own personal card, anti-spam PM bot, and server probe inside Telegram on Cloudflare free tier.'
+            )}
           </p>
 
           <div className="get-same-highlights">
-            {HIGHLIGHTS.map(({ icon: Icon, text }) => (
+            {highlights.map(({ icon: Icon, text }) => (
               <div className="get-same-highlight-row" key={text}>
                 <span className="get-same-icon">
                   <Icon size={15} />
@@ -68,16 +88,26 @@ export default function GetSameCardModal({ onClose, onToast }) {
           </div>
 
           <div className="get-same-box">
-            <div className="get-same-box-title">需要准备</div>
+            <div className="get-same-box-title">{L('需要准备', 'What you need')}</div>
             <div className="get-same-box-text">
-              一个 Telegram 账号、一个免费的 Cloudflare 账号、一个 GitHub 账号。
+              {L(
+                '一个 Telegram 账号、一个免费的 Cloudflare 账号、一个 GitHub 账号。',
+                'A Telegram account, a free Cloudflare account, and a GitHub account.'
+              )}
             </div>
-            <div className="get-same-box-bold">不需要服务器，也不用写代码</div>
+            <div className="get-same-box-bold">
+              {L('不需要服务器，也不用写代码', 'No VPS required, no coding needed')}
+            </div>
           </div>
 
           <div className="get-same-eta">
             <Clock size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-            <span>大概需要：约 10 分钟，建议在电脑上操作。</span>
+            <span>
+              {L(
+                '大概需要：约 10～20 分钟，建议在电脑上操作。',
+                'Estimated time: ~10–20 min (best done on desktop).'
+              )}
+            </span>
           </div>
         </div>
 
@@ -87,14 +117,14 @@ export default function GetSameCardModal({ onClose, onToast }) {
             className="btn btn-soft btn-sm"
             onClick={handleCopyGuide}
           >
-            <Copy size={13} /> 复制教程链接
+            <Copy size={13} /> {L('复制教程链接', 'Copy Guide Link')}
           </button>
           <button
             type="button"
             className="btn btn-primary btn-sm"
             onClick={handleOpenGuide}
           >
-            查看部署教程 <ExternalLink size={13} />
+            {L('查看部署教程', 'Deploy Guide')} <ExternalLink size={13} />
           </button>
         </div>
       </div>

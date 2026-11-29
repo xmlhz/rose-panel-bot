@@ -43,6 +43,11 @@ export function getTelegramUserId() {
   return id ? String(id) : '';
 }
 
+export function getTelegramLanguageCode() {
+  const tg = getTelegramWebApp();
+  return String(tg?.initDataUnsafe?.user?.language_code || '').trim();
+}
+
 export function getTelegramInitData() {
   const tg = getTelegramWebApp();
   return tg?.initData || '';
@@ -98,17 +103,28 @@ export const BUILTIN_SOURCE_LABELS = {
   channel: '频道',
 };
 
+export const BUILTIN_SOURCE_LABELS_EN = {
+  poster: 'Share Poster',
+  link: 'Card Link',
+  site: 'Personal Site',
+  channel: 'Channel',
+};
+
 export function normalizeSourceParam(raw) {
   if (typeof raw !== 'string') return '';
   const stripped = raw.startsWith('src_') ? raw.slice(4) : raw;
   return SOURCE_PARAM_RE.test(stripped) ? stripped : '';
 }
 
-export function formatSourceLabel(source) {
+export function formatSourceLabel(source, lang = 'zh') {
   const raw = String(source || '').trim();
-  if (!raw) return '未知';
+  const unknown = lang === 'en' ? 'Unknown' : '未知';
+  if (!raw) return unknown;
   const stripped = raw.startsWith('src_') ? raw.slice(4) : raw;
-  if (!stripped) return '未知';
+  if (!stripped) return unknown;
+  if (lang === 'en') {
+    return BUILTIN_SOURCE_LABELS_EN[stripped] || stripped;
+  }
   return BUILTIN_SOURCE_LABELS[stripped] || stripped;
 }
 

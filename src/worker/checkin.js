@@ -87,6 +87,49 @@ function displayNameOf(user) {
   return full || (user.username ? `@${user.username}` : `UID ${user.id}`);
 }
 
+function computeBadgeProgress(badgeId, { unlocked, points, streak, totalDays }) {
+  const clampPct = (cur, tgt) => (tgt > 0 ? Math.min(100, Math.max(0, Math.round((cur / tgt) * 100))) : 0);
+  switch (badgeId) {
+    case 'first_checkin': {
+      const current = unlocked ? 1 : Math.min(totalDays, 1);
+      return { current, target: 1, progressPct: clampPct(current, 1), progressText: unlocked ? '已点亮' : `${current}/1 次` };
+    }
+    case 'streak_3': {
+      const current = unlocked ? 3 : Math.min(streak, 3);
+      return { current, target: 3, progressPct: clampPct(current, 3), progressText: unlocked ? '已达成' : `${current}/3 天` };
+    }
+    case 'streak_7': {
+      const current = unlocked ? 7 : Math.min(streak, 7);
+      return { current, target: 7, progressPct: clampPct(current, 7), progressText: unlocked ? '已达成' : `${current}/7 天` };
+    }
+    case 'streak_30': {
+      const current = unlocked ? 30 : Math.min(streak, 30);
+      return { current, target: 30, progressPct: clampPct(current, 30), progressText: unlocked ? '已达成' : `${current}/30 天` };
+    }
+    case 'points_500': {
+      const current = unlocked ? 500 : Math.min(points, 500);
+      return { current, target: 500, progressPct: clampPct(current, 500), progressText: unlocked ? '已达成' : `${current}/500` };
+    }
+    case 'points_2000': {
+      const current = unlocked ? 2000 : Math.min(points, 2000);
+      return { current, target: 2000, progressPct: clampPct(current, 2000), progressText: unlocked ? '已达成' : `${current}/2000` };
+    }
+    case 'early_bird':
+      return {
+        current: unlocked ? 1 : 0,
+        target: 1,
+        progressPct: unlocked ? 100 : 0,
+        progressText: unlocked ? '已达成' : '05:00-08:30',
+      };
+    case 'loyal_10': {
+      const current = unlocked ? 10 : Math.min(totalDays, 10);
+      return { current, target: 10, progressPct: clampPct(current, 10), progressText: unlocked ? '已达成' : `${current}/10 天` };
+    }
+    default:
+      return { current: unlocked ? 1 : 0, target: 1, progressPct: unlocked ? 100 : 0, progressText: unlocked ? '已点亮' : '' };
+  }
+}
+
 export async function getMemberTicket(env, user, communityConfig, nowDate = new Date()) {
   const offset = Number(communityConfig?.timezoneOffsetHours ?? 8);
   const { dateKey } = getLocalDateParts(nowDate, offset);
@@ -104,10 +147,14 @@ export async function getMemberTicket(env, user, communityConfig, nowDate = new 
   const logs = Array.isArray(raw?.logs) ? raw.logs : [];
 
   const levelInfo = resolveLevel(points);
-  const badges = BADGE_CATALOG.map((b) => ({
-    ...b,
-    unlocked: unlockedIds.has(b.id),
-  }));
+  const badges = BADGE_CATALOG.map((b) => {
+    const unlocked = unlockedIds.has(b.id);
+    return {
+      ...b,
+      unlocked,
+      ...computeBadgeProgress(b.id, { unlocked, points, streak, totalDays }),
+    };
+  });
 
   return {
     userId: uid,

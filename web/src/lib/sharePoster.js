@@ -395,6 +395,7 @@ export async function generateSharePoster({
   tags = [],
   avatarSrc = '',
   shareUrl = '',
+  lang = 'zh',
 } = {}) {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
@@ -575,7 +576,7 @@ export async function generateSharePoster({
   ctx.textBaseline = 'alphabetic';
   ctx.font = `600 26px ${FONT_STACK}`;
   ctx.fillStyle = palette.text;
-  ctx.fillText('扫码打开个人名片', cx, qrTopY + qrBoxSize + 52);
+  ctx.fillText(lang === 'en' ? 'Scan to open card' : '扫码打开个人名片', cx, qrTopY + qrBoxSize + 52);
 
   // Show the link under the QR only when it is useful at a glance: always for t.me links (people
   // viewing the poster on their own phone can search it in Telegram), otherwise only if short —

@@ -1,6 +1,11 @@
 // Configuration defaults and KV storage helpers for RosePanel Bot
 
 import {
+  DEFAULT_LANGUAGE,
+  LANGUAGE_IDS,
+  normalizeLanguage,
+} from '../../web/src/lib/language.js';
+import {
   DEFAULT_DOCK_STYLE,
   DEFAULT_THEME_PRESET,
   DOCK_STYLE_IDS,
@@ -8,6 +13,18 @@ import {
   normalizeDockStyle,
   normalizeThemePreset,
 } from '../../web/src/lib/themes.js';
+import {
+  DEFAULT_PET_SPECIES,
+  DEFAULT_PET_TABS,
+  DEFAULT_PET_WIDGET,
+  PET_SPECIES_IDS,
+  PET_TAB_IDS,
+  PET_WIDGET_IDS,
+  normalizePetGreeting,
+  normalizePetSpecies,
+  normalizePetTabs,
+  normalizePetWidget,
+} from '../../web/src/lib/pets.js';
 import {
   STATUS_STICKER_IDS,
   STATUS_TONES,
@@ -26,13 +43,26 @@ import {
 
 export {
   DEFAULT_DOCK_STYLE,
+  DEFAULT_LANGUAGE,
+  DEFAULT_PET_SPECIES,
+  DEFAULT_PET_TABS,
+  DEFAULT_PET_WIDGET,
   DEFAULT_THEME_PRESET,
   DOCK_STYLE_IDS,
+  LANGUAGE_IDS,
   MAX_MUSIC_TRACKS,
+  PET_SPECIES_IDS,
+  PET_TAB_IDS,
+  PET_WIDGET_IDS,
   STATUS_STICKER_IDS,
   STATUS_TONES,
   THEME_PRESET_IDS,
   normalizeDockStyle,
+  normalizeLanguage,
+  normalizePetGreeting,
+  normalizePetSpecies,
+  normalizePetTabs,
+  normalizePetWidget,
   normalizeStatusSticker,
   normalizeStatusTone,
   normalizeThemePreset,
@@ -207,6 +237,7 @@ export const DEFAULT_CONFIG = {
   },
   community: {
     enableCheckin: false, // 个人名片模式默认关闭；群社区部署时可一键开启
+    showBadges: true, // 是否在票根页展示成就徽章墙，可单独隐藏
     timezoneOffsetHours: 8, // UTC+8 Asia/Shanghai
     dailyMinPoints: 10,
     dailyMaxPoints: 25,
@@ -219,7 +250,7 @@ export const DEFAULT_CONFIG = {
   },
   pmBot: {
     enableVerification: true,
-    verificationMode: 'emoji', // emoji | sticker_quiz | quiz | turnstile | off
+    verificationMode: 'emoji', // emoji | sticker_quiz | quiz | curve_drag | turnstile | off
     maxVerifyFailures: 2,
     cooldownMinutes: 10,
     enableCasCheck: true,
@@ -254,8 +285,13 @@ export const DEFAULT_CONFIG = {
   music: structuredClone(DEFAULT_MUSIC),
   ui: {
     navOrder: [...DEFAULT_NAV_ORDER],
+    language: DEFAULT_LANGUAGE, // auto | zh | en
     themePreset: DEFAULT_THEME_PRESET, // rose | ocean | matcha | lavender | mono
     dockStyle: DEFAULT_DOCK_STYLE, // solid | glass
+    petSpecies: DEFAULT_PET_SPECIES, // off (default) | bunny | cat | shiba | ghost
+    petWidget: DEFAULT_PET_WIDGET, // auto | player | pet | off
+    petTabs: [...DEFAULT_PET_TABS], // profile | sites | probe | visitors
+    petGreeting: '',
   },
 };
 
@@ -566,8 +602,13 @@ export function mergeConfig(base, override) {
     cloned.music = normalizeMusic(DEFAULT_MUSIC, cloned.music);
     cloned.ui = {
       navOrder: normalizeNavOrder(cloned.ui?.navOrder),
+      language: normalizeLanguage(cloned.ui?.language),
       themePreset: normalizeThemePreset(cloned.ui?.themePreset),
       dockStyle: normalizeDockStyle(cloned.ui?.dockStyle),
+      petSpecies: normalizePetSpecies(cloned.ui?.petSpecies),
+      petWidget: normalizePetWidget(cloned.ui?.petWidget),
+      petTabs: normalizePetTabs(cloned.ui?.petTabs),
+      petGreeting: normalizePetGreeting(cloned.ui?.petGreeting),
     };
     cloned.siteOrigin = String(cloned.siteOrigin || '').trim();
     return cloned;
@@ -663,8 +704,13 @@ export function mergeConfig(base, override) {
     music: normalizeMusic(base.music, override.music),
     ui: {
       navOrder: normalizeNavOrder(override.ui?.navOrder ?? base.ui?.navOrder),
+      language: normalizeLanguage(override.ui?.language ?? base.ui?.language),
       themePreset: normalizeThemePreset(override.ui?.themePreset ?? base.ui?.themePreset),
       dockStyle: normalizeDockStyle(override.ui?.dockStyle ?? base.ui?.dockStyle),
+      petSpecies: normalizePetSpecies(override.ui?.petSpecies ?? base.ui?.petSpecies),
+      petWidget: normalizePetWidget(override.ui?.petWidget ?? base.ui?.petWidget),
+      petTabs: normalizePetTabs(override.ui?.petTabs ?? base.ui?.petTabs),
+      petGreeting: normalizePetGreeting(override.ui?.petGreeting ?? base.ui?.petGreeting),
     },
     botUsername: String(override.botUsername ?? base.botUsername ?? '')
       .trim()
@@ -831,6 +877,7 @@ export async function savePanelConfig(env, nextConfig) {
     merged.probe.alerts = normalizeProbeAlerts(DEFAULT_PROBE_ALERTS, merged.probe.alerts);
     const rawSiteOrigin = String(merged.siteOrigin || '').trim().replace(/\/+$/, '');
     merged.siteOrigin = /^https:\/\/[^\s/]+$/i.test(rawSiteOrigin) ? rawSiteOrigin.slice(0, 200) : '';
+    merged.community.showBadges = merged.community.showBadges !== false;
     merged.community.dailyMinPoints = Math.min(Math.max(Number(merged.community.dailyMinPoints) || 10, 1), 1000);
     merged.community.dailyMaxPoints = Math.min(
       Math.max(Number(merged.community.dailyMaxPoints) || 25, merged.community.dailyMinPoints),
@@ -838,7 +885,7 @@ export async function savePanelConfig(env, nextConfig) {
     );
     merged.community.streakStepBonus = Math.min(Math.max(Number(merged.community.streakStepBonus) || 0, 0), 100);
     merged.community.streakMaxBonus = Math.min(Math.max(Number(merged.community.streakMaxBonus) || 0, 0), 500);
-    if (!['emoji', 'sticker_quiz', 'quiz', 'turnstile', 'off'].includes(merged.pmBot.verificationMode)) {
+    if (!['emoji', 'sticker_quiz', 'quiz', 'curve_drag', 'turnstile', 'off'].includes(merged.pmBot.verificationMode)) {
       merged.pmBot.verificationMode = merged.pmBot.enableVerification ? 'emoji' : 'off';
     }
     merged.pmBot.enableVerification = merged.pmBot.verificationMode !== 'off';
@@ -881,8 +928,13 @@ export async function savePanelConfig(env, nextConfig) {
     merged.music = normalizeMusic(DEFAULT_MUSIC, merged.music);
     merged.ui = {
       navOrder: normalizeNavOrder(merged.ui?.navOrder),
+      language: normalizeLanguage(merged.ui?.language),
       themePreset: normalizeThemePreset(merged.ui?.themePreset),
       dockStyle: normalizeDockStyle(merged.ui?.dockStyle),
+      petSpecies: normalizePetSpecies(merged.ui?.petSpecies),
+      petWidget: normalizePetWidget(merged.ui?.petWidget),
+      petTabs: normalizePetTabs(merged.ui?.petTabs),
+      petGreeting: normalizePetGreeting(merged.ui?.petGreeting),
     };
 
     if (env?.DB && tracksModified) {
@@ -1082,6 +1134,7 @@ export function sanitizePublicConfig(config, env, isAdmin = false, requestOrigin
         },
     community: {
       enableCheckin: Boolean(config.community.enableCheckin),
+      showBadges: config.community?.showBadges !== false,
       currencyName: config.community.currencyName,
       groupTitle: config.community.groupTitle,
       dailyMinPoints: config.community.dailyMinPoints,
@@ -1106,8 +1159,13 @@ export function sanitizePublicConfig(config, env, isAdmin = false, requestOrigin
     },
     ui: {
       navOrder: normalizeNavOrder(config.ui?.navOrder),
+      language: normalizeLanguage(config.ui?.language),
       themePreset: normalizeThemePreset(config.ui?.themePreset),
       dockStyle: normalizeDockStyle(config.ui?.dockStyle),
+      petSpecies: normalizePetSpecies(config.ui?.petSpecies),
+      petWidget: normalizePetWidget(config.ui?.petWidget),
+      petTabs: normalizePetTabs(config.ui?.petTabs),
+      petGreeting: normalizePetGreeting(config.ui?.petGreeting),
     },
     music: publicMusic,
     shareUrl: resolveShareUrl(config, env, requestOrigin),

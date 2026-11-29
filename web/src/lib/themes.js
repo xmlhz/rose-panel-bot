@@ -12,47 +12,62 @@ export const THEME_PRESETS = [
   {
     id: 'rose',
     name: '玫瑰瓷',
-    desc: '经典淡粉瓷白与酒红玫瑰',
+    nameEn: 'Rose Porcelain',
+    desc: '经典淡粉瓷白 · 柔和玫瑰丝光',
+    descEn: 'Classic blush porcelain · soft rose sheen',
     swatch: '#a32952',
     swatchSoft: '#fae9ee',
     lightBg: '#faf4f5',
     darkBg: '#141012',
+    patternClass: 'pat-rose',
   },
   {
     id: 'ocean',
     name: '海盐晴蓝',
-    desc: '清爽冷淡晴空蓝，技术风首选',
-    swatch: '#1d63b8',
-    swatchSoft: '#e4f0fd',
+    nameEn: 'Sea Salt Blue',
+    desc: '清透冰川海盐 · 细密手账方格纹',
+    descEn: 'Crisp glacier blue · subtle stationery grid',
+    swatch: '#2c6ca8',
+    swatchSoft: '#e6f1fb',
     lightBg: '#f3f7fb',
     darkBg: '#0f141a',
+    patternClass: 'pat-ocean',
   },
   {
     id: 'matcha',
-    name: '抹茶青瓷',
-    desc: '低饱和温润奶绿，久看不累',
-    swatch: '#2c7a56',
-    swatchSoft: '#e4f3eb',
+    name: '青瓷竹韵',
+    nameEn: 'Celadon Bamboo',
+    desc: '清浅薄荷青瓷 · 细腻竹露菱纹',
+    descEn: 'Soft mint celadon · delicate diamond weave',
+    swatch: '#348267',
+    swatchSoft: '#e5f4ec',
     lightBg: '#f4f8f5',
     darkBg: '#101613',
+    patternClass: 'pat-matcha',
   },
   {
     id: 'lavender',
-    name: '暮紫雾灰',
-    desc: '柔和薰衣草雾紫，自带夜色氛围',
-    swatch: '#6d46b8',
-    swatchSoft: '#efe9fb',
-    lightBg: '#f6f4fa',
+    name: '暮紫云纱',
+    nameEn: 'Twilight Lavender',
+    desc: '柔雾丁香云纱 · 细腻星点斜纹',
+    descEn: 'Misty lilac silk · fine starry twill',
+    swatch: '#7255a8',
+    swatchSoft: '#f0ebf9',
+    lightBg: '#f6f3fa',
     darkBg: '#131119',
+    patternClass: 'pat-lavender',
   },
   {
     id: 'mono',
-    name: '极简黑白',
-    desc: '中性高级冷灰，无明显色调倾向',
+    name: '极简墨白',
+    nameEn: 'Minimal Ink',
+    desc: '画廊点阵纸纹 · 纯净低饱和墨白',
+    descEn: 'Gallery dot paper · clean low-chroma monochrome',
     swatch: '#27272c',
-    swatchSoft: '#dedee6',
+    swatchSoft: '#e4e4ec',
     lightBg: '#f5f5f7',
     darkBg: '#111113',
+    patternClass: 'pat-mono',
   },
 ];
 
@@ -62,12 +77,16 @@ export const DOCK_STYLES = [
   {
     id: 'solid',
     name: '瓷感实体',
+    nameEn: 'Solid Porcelain',
     desc: '沉稳清晰，滚过图文不透底',
+    descEn: 'Crisp opaque dock that stays legible over content',
   },
   {
     id: 'glass',
     name: '轻磨砂玻璃',
+    nameEn: 'Frosted Glass',
     desc: '高透液态玻璃 + 边缘高光，滑动时背景柔和透出',
+    descEn: 'Translucent liquid glass with soft edge highlights',
   },
 ];
 
@@ -128,55 +147,55 @@ const DAYLIGHT_KEYFRAMES = {
       { bg: '#1a2536', elevated: '#24334a', subtle: '#2f415d', ticket: ['#293952', '#223046', '#31415e'], shadowRgb: [10, 18, 36], borderRgb: [214, 234, 255], borderAlpha: 0.11 },
       { bg: '#30435e', elevated: '#3a506f', subtle: '#486083', ticket: ['#405778', '#374c6a', '#495f82'], shadowRgb: [18, 32, 58], borderRgb: [224, 240, 255], borderAlpha: 0.14 },
       { bg: '#687c96', elevated: '#6c809a', subtle: '#5d7089', ticket: ['#7185a0', '#697d97', '#7589a4'], shadowRgb: [32, 52, 82], borderRgb: [232, 244, 255], borderAlpha: 0.18 },
-      { bg: '#d4e2f2', elevated: '#eaf2fb', subtle: '#c6d8ec', ticket: ['#eff6fd', '#e4eef9', '#d8e6f5'], shadowRgb: [26, 72, 130], borderRgb: [29, 99, 184], borderAlpha: 0.1 },
-      { bg: '#f3f7fb', elevated: '#ffffff', subtle: '#e9f1f9', ticket: ['#ffffff', '#f6faff', '#ebf3fc'], shadowRgb: [22, 74, 140], borderRgb: [29, 99, 184], borderAlpha: 0.08 },
+      { bg: '#d6e3f0', elevated: '#ecf3fa', subtle: '#c8d9ea', ticket: ['#f1f7fd', '#e6eff8', '#dbe8f4'], shadowRgb: [36, 82, 132], borderRgb: [44, 108, 168], borderAlpha: 0.1 },
+      { bg: '#f3f7fb', elevated: '#ffffff', subtle: '#eaf1f8', ticket: ['#ffffff', '#f7fbff', '#edf4fb'], shadowRgb: [32, 80, 132], borderRgb: [44, 108, 168], borderAlpha: 0.08 },
     ],
     darkInk: {
-      night: { text: '#edf4fb', secondary: '#9eb1c6', muted: '#6f8398', accent: '#63a4f5', strong: '#82b8f8', gradFrom: '#93c4fb', onAccent: '#091320' },
-      dusk: { text: '#ffffff', secondary: '#f2f7fd', muted: '#d6e3f2', accent: '#b8d8ff', strong: '#d0e6ff', gradFrom: '#dfc8f7', onAccent: '#091526' },
+      night: { text: '#edf4fb', secondary: '#a2b5c8', muted: '#72869a', accent: '#75b4f4', strong: '#92c5f8', gradFrom: '#a6d2fc', onAccent: '#091522' },
+      dusk: { text: '#ffffff', secondary: '#f2f7fd', muted: '#d6e3f2', accent: '#bddbff', strong: '#d4e8ff', gradFrom: '#e0cef7', onAccent: '#091626' },
     },
     lightInk: {
-      horizon: { text: '#070e17', secondary: '#111e2e', muted: '#273a50', accent: '#103e7a', strong: '#092f61', gradFrom: '#3a79c9', onAccent: '#ffffff' },
-      mist: { text: '#16212d', secondary: '#4b5e73', muted: '#71859b', accent: '#2269bf', strong: '#17529c', gradFrom: '#79b6f8', onAccent: '#ffffff' },
-      day: { text: '#131b24', secondary: '#536475', muted: '#8495a7', accent: '#1d63b8', strong: '#154d94', gradFrom: '#6fb2f7', onAccent: '#ffffff' },
+      horizon: { text: '#070e17', secondary: '#111e2e', muted: '#273a50', accent: '#154476', strong: '#0d345e', gradFrom: '#4b86c4', onAccent: '#ffffff' },
+      mist: { text: '#16212d', secondary: '#4d6073', muted: '#72869a', accent: '#2c6ea9', strong: '#21588c', gradFrom: '#84bdf2', onAccent: '#ffffff' },
+      day: { text: '#151e28', secondary: '#556677', muted: '#8596a7', accent: '#2c6ca8', strong: '#22568a', gradFrom: '#7cb9f2', onAccent: '#ffffff' },
     },
   },
   matcha: {
     surfaces: [
-      { bg: '#101613', elevated: '#18211c', subtle: '#222f28', ticket: ['#1c2821', '#161f1a', '#1e2e25'], shadowRgb: [0, 0, 0], borderRgb: [210, 245, 224], borderAlpha: 0.09 },
-      { bg: '#1c2b24', elevated: '#263a30', subtle: '#324b3f', ticket: ['#2b4136', '#24372d', '#33483b'], shadowRgb: [12, 26, 18], borderRgb: [214, 245, 226], borderAlpha: 0.11 },
-      { bg: '#334c40', elevated: '#3d5a4b', subtle: '#4b6c5b', ticket: ['#436252', '#3a5647', '#4d6a58'], shadowRgb: [20, 42, 30], borderRgb: [224, 248, 234], borderAlpha: 0.14 },
-      { bg: '#668273', elevated: '#688475', subtle: '#5b7567', ticket: ['#6d897a', '#668273', '#718d7e'], shadowRgb: [32, 62, 46], borderRgb: [232, 250, 240], borderAlpha: 0.18 },
-      { bg: '#d7e8dc', elevated: '#ecf5ef', subtle: '#c9dfd0', ticket: ['#f1f8f3', '#e6f1ea', '#dbeae0'], shadowRgb: [32, 88, 60], borderRgb: [44, 122, 86], borderAlpha: 0.1 },
-      { bg: '#f4f8f5', elevated: '#ffffff', subtle: '#eaf2ec', ticket: ['#ffffff', '#f7fbf8', '#edf5ef'], shadowRgb: [31, 96, 66], borderRgb: [44, 122, 86], borderAlpha: 0.08 },
+      { bg: '#101613', elevated: '#17211c', subtle: '#212f28', ticket: ['#1b2822', '#151f1a', '#1e2e26'], shadowRgb: [0, 0, 0], borderRgb: [212, 246, 230], borderAlpha: 0.09 },
+      { bg: '#1b2b25', elevated: '#243931', subtle: '#304b40', ticket: ['#294037', '#22362e', '#31473e'], shadowRgb: [10, 26, 20], borderRgb: [216, 246, 232], borderAlpha: 0.11 },
+      { bg: '#314b42', elevated: '#3b584e', subtle: '#496a5e', ticket: ['#416055', '#38544a', '#4b685c'], shadowRgb: [18, 42, 34], borderRgb: [226, 250, 239], borderAlpha: 0.14 },
+      { bg: '#658177', elevated: '#668177', subtle: '#59736a', ticket: ['#6b877d', '#647f75', '#6f8b81'], shadowRgb: [30, 62, 50], borderRgb: [234, 252, 244], borderAlpha: 0.18 },
+      { bg: '#d6e9e0', elevated: '#ecf6f1', subtle: '#c7e0d4', ticket: ['#f2faf6', '#e6f3ec', '#dbece3'], shadowRgb: [36, 98, 76], borderRgb: [52, 130, 103], borderAlpha: 0.1 },
+      { bg: '#f4f8f5', elevated: '#ffffff', subtle: '#e8f3ed', ticket: ['#ffffff', '#f6fcf9', '#ebf6f0'], shadowRgb: [36, 102, 78], borderRgb: [52, 130, 103], borderAlpha: 0.08 },
     ],
     darkInk: {
-      night: { text: '#eef6f1', secondary: '#a1b8aa', muted: '#72887b', accent: '#5bc290', strong: '#78d1a6', gradFrom: '#8edbb5', onAccent: '#091a12' },
-      dusk: { text: '#ffffff', secondary: '#f2faf5', muted: '#d6e8dd', accent: '#acefd4', strong: '#c8f6e3', gradFrom: '#e8e6bc', onAccent: '#091f14' },
+      night: { text: '#eef7f3', secondary: '#a2bab0', muted: '#738b81', accent: '#6fd0aa', strong: '#8addbc', gradFrom: '#a2e7cc', onAccent: '#091b14' },
+      dusk: { text: '#ffffff', secondary: '#f2fbf7', muted: '#d6eae2', accent: '#b4f2da', strong: '#cef8e8', gradFrom: '#e6ecd0', onAccent: '#092017' },
     },
     lightInk: {
-      horizon: { text: '#08120c', secondary: '#13241a', muted: '#294032', accent: '#124e33', strong: '#0b3c26', gradFrom: '#3d8f69', onAccent: '#ffffff' },
-      mist: { text: '#18231c', secondary: '#4e6255', muted: '#758a7c', accent: '#2c7e58', strong: '#206344', gradFrom: '#7bcca4', onAccent: '#ffffff' },
-      day: { text: '#151e18', secondary: '#58695e', muted: '#87988d', accent: '#2c7a56', strong: '#205f42', gradFrom: '#72c99e', onAccent: '#ffffff' },
+      horizon: { text: '#060f0b', secondary: '#11221c', muted: '#273e36', accent: '#13503b', strong: '#0b3e2d', gradFrom: '#489b7e', onAccent: '#ffffff' },
+      mist: { text: '#17231e', secondary: '#4d635a', muted: '#748a81', accent: '#338367', strong: '#266a52', gradFrom: '#85d6b7', onAccent: '#ffffff' },
+      day: { text: '#15201b', secondary: '#556961', muted: '#849890', accent: '#348267', strong: '#286a53', gradFrom: '#7fd4b4', onAccent: '#ffffff' },
     },
   },
   lavender: {
     surfaces: [
-      { bg: '#131119', elevated: '#1c1925', subtle: '#272334', ticket: ['#221e2e', '#1a1724', '#272138'], shadowRgb: [0, 0, 0], borderRgb: [226, 214, 255], borderAlpha: 0.09 },
-      { bg: '#261e38', elevated: '#32284a', subtle: '#41345e', ticket: ['#382c52', '#2f2546', '#43315b'], shadowRgb: [18, 12, 36], borderRgb: [230, 220, 255], borderAlpha: 0.11 },
-      { bg: '#453863', elevated: '#504273', subtle: '#605088', ticket: ['#57487c', '#4d3e6e', '#624c86'], shadowRgb: [36, 24, 66], borderRgb: [238, 230, 255], borderAlpha: 0.14 },
-      { bg: '#7f729c', elevated: '#8376a0', subtle: '#73668f', ticket: ['#887ba6', '#80739d', '#8c7faa'], shadowRgb: [56, 42, 92], borderRgb: [242, 236, 255], borderAlpha: 0.18 },
-      { bg: '#dfd6ee', elevated: '#f1ecf9', subtle: '#d1c5e6', ticket: ['#f5f1fb', '#ebe4f7', '#e1d7f2'], shadowRgb: [76, 48, 136], borderRgb: [109, 70, 184], borderAlpha: 0.1 },
-      { bg: '#f6f4fa', elevated: '#ffffff', subtle: '#eeeaf6', ticket: ['#ffffff', '#f9f7fd', '#f1ecf9'], shadowRgb: [84, 52, 148], borderRgb: [109, 70, 184], borderAlpha: 0.08 },
+      { bg: '#131119', elevated: '#1c1925', subtle: '#272334', ticket: ['#221e2e', '#1a1724', '#272138'], shadowRgb: [0, 0, 0], borderRgb: [228, 218, 255], borderAlpha: 0.09 },
+      { bg: '#261f36', elevated: '#322947', subtle: '#40345a', ticket: ['#382d50', '#2f2644', '#423259'], shadowRgb: [18, 12, 34], borderRgb: [232, 222, 255], borderAlpha: 0.11 },
+      { bg: '#463a5f', elevated: '#51446f', subtle: '#605283', ticket: ['#584a78', '#4e416a', '#624f82'], shadowRgb: [36, 24, 62], borderRgb: [240, 232, 255], borderAlpha: 0.14 },
+      { bg: '#807498', elevated: '#85799d', subtle: '#74688c', ticket: ['#8a7ea3', '#817599', '#8e82a7'], shadowRgb: [56, 44, 88], borderRgb: [244, 238, 255], borderAlpha: 0.18 },
+      { bg: '#e0d8ec', elevated: '#f2edf9', subtle: '#d3c8e4', ticket: ['#f6f2fb', '#ece6f6', '#e3daf1'], shadowRgb: [82, 58, 130], borderRgb: [114, 85, 168], borderAlpha: 0.1 },
+      { bg: '#f6f3fa', elevated: '#ffffff', subtle: '#eeeaf5', ticket: ['#ffffff', '#faf8fd', '#f2edf9'], shadowRgb: [86, 62, 136], borderRgb: [114, 85, 168], borderAlpha: 0.08 },
     ],
     darkInk: {
-      night: { text: '#f3effb', secondary: '#b0a7c4', muted: '#7f7694', accent: '#a685f0', strong: '#bc9ff6', gradFrom: '#c8b0fa', onAccent: '#120c21' },
-      dusk: { text: '#ffffff', secondary: '#f6f2fd', muted: '#dfd6f0', accent: '#d6c2ff', strong: '#e6d8ff', gradFrom: '#f7c1dc', onAccent: '#160d2b' },
+      night: { text: '#f4f0fb', secondary: '#b3aac6', muted: '#827996', accent: '#b194ec', strong: '#c5acf4', gradFrom: '#d2bef8', onAccent: '#130d21' },
+      dusk: { text: '#ffffff', secondary: '#f7f3fd', muted: '#e1d8f0', accent: '#dcc9ff', strong: '#eadcff', gradFrom: '#f7c6de', onAccent: '#170f2b' },
     },
     lightInk: {
-      horizon: { text: '#0e0a19', secondary: '#1c142e', muted: '#362a4f', accent: '#442087', strong: '#33156b', gradFrom: '#7e59cc', onAccent: '#ffffff' },
-      mist: { text: '#1f1a2a', secondary: '#5a516e', muted: '#807795', accent: '#714abe', strong: '#5936a1', gradFrom: '#b69aef', onAccent: '#ffffff' },
-      day: { text: '#1b1724', secondary: '#625b73', muted: '#928aa4', accent: '#6d46b8', strong: '#553399', gradFrom: '#b093ec', onAccent: '#ffffff' },
+      horizon: { text: '#0b0815', secondary: '#1a132a', muted: '#34294a', accent: '#44247e', strong: '#331964', gradFrom: '#8666c4', onAccent: '#ffffff' },
+      mist: { text: '#201b2a', secondary: '#5c536e', muted: '#827995', accent: '#7256a9', strong: '#5d4390', gradFrom: '#bea6ed', onAccent: '#ffffff' },
+      day: { text: '#1c1824', secondary: '#625b72', muted: '#928ba3', accent: '#7255a8', strong: '#5d4291', gradFrom: '#baa2ed', onAccent: '#ffffff' },
     },
   },
   mono: {
@@ -258,19 +277,20 @@ export function isDaylightDark(pos) {
   return clamp01(pos) < DAYLIGHT_POLARITY_PIVOT;
 }
 
-export function describeDaylightStage(pos) {
+export function describeDaylightStage(pos, lang = 'zh') {
   const p = clamp01(pos);
   const totalMinutes = Math.round(lerp(0, 12 * 60, p) / 5) * 5;
   const hh = String(Math.floor(totalMinutes / 60) % 24).padStart(2, '0');
   const mm = String(totalMinutes % 60).padStart(2, '0');
   const clock = `${hh}:${mm}`;
+  const isEn = lang === 'en';
 
-  if (p <= 0.14) return { id: 'night', icon: '🌙', label: '午夜 · 深色', short: '午夜', clock };
-  if (p <= 0.36) return { id: 'starlit', icon: '✨', label: '星夜 · 微暗', short: '星夜', clock };
-  if (p < DAYLIGHT_POLARITY_PIVOT) return { id: 'dusk', icon: '🌅', label: '黄昏 · 暮色', short: '黄昏', clock };
-  if (p <= 0.72) return { id: 'dawn', icon: '🌷', label: '破晓 · 玫瑰雾', short: '破晓', clock };
-  if (p <= 0.88) return { id: 'mist', icon: '🌤', label: '晨雾 · 柔光', short: '晨雾', clock };
-  return { id: 'day', icon: '☀️', label: '白天 · 晴朗', short: '白天', clock };
+  if (p <= 0.14) return { id: 'night', icon: '🌙', label: isEn ? 'Midnight · Dark' : '午夜 · 深色', short: isEn ? 'Night' : '午夜', clock };
+  if (p <= 0.36) return { id: 'starlit', icon: '✨', label: isEn ? 'Starlit · Dim' : '星夜 · 微暗', short: isEn ? 'Starlit' : '星夜', clock };
+  if (p < DAYLIGHT_POLARITY_PIVOT) return { id: 'dusk', icon: '🌅', label: isEn ? 'Dusk · Sunset' : '黄昏 · 暮色', short: isEn ? 'Dusk' : '黄昏', clock };
+  if (p <= 0.72) return { id: 'dawn', icon: '🌷', label: isEn ? 'Dawn · Rose Mist' : '破晓 · 玫瑰雾', short: isEn ? 'Dawn' : '破晓', clock };
+  if (p <= 0.88) return { id: 'mist', icon: '🌤', label: isEn ? 'Morning · Soft' : '晨雾 · 柔光', short: isEn ? 'Mist' : '晨雾', clock };
+  return { id: 'day', icon: '☀️', label: isEn ? 'Day · Bright' : '白天 · 晴朗', short: isEn ? 'Day' : '白天', clock };
 }
 
 function sampleSurface(surfaces, p) {
@@ -338,18 +358,18 @@ export function computeDaylightTokens(pos, presetId = DEFAULT_THEME_PRESET) {
   const elevatedRgb = hexToRgb(surf.elevated);
 
   const accentSoft = dark
-    ? `rgba(${fmtRgb(accentRgb)}, ${lerp(0.15, 0.22, clamp01(p / DAYLIGHT_POLARITY_PIVOT)).toFixed(3)})`
+    ? `rgba(${fmtRgb(accentRgb)}, ${lerp(0.15, 0.13, clamp01(p / DAYLIGHT_POLARITY_PIVOT)).toFixed(3)})`
     : mixHex(
         surf.elevated,
         ink.accent,
-        lerp(0.15, 0.1, clamp01((p - DAYLIGHT_POLARITY_PIVOT) / (1 - DAYLIGHT_POLARITY_PIVOT))),
+        lerp(0.14, 0.1, clamp01((p - DAYLIGHT_POLARITY_PIVOT) / (1 - DAYLIGHT_POLARITY_PIVOT))),
       );
   const accentSoftHover = dark
-    ? `rgba(${fmtRgb(accentRgb)}, ${lerp(0.24, 0.32, clamp01(p / DAYLIGHT_POLARITY_PIVOT)).toFixed(3)})`
+    ? `rgba(${fmtRgb(accentRgb)}, ${lerp(0.24, 0.2, clamp01(p / DAYLIGHT_POLARITY_PIVOT)).toFixed(3)})`
     : mixHex(
         surf.elevated,
         ink.accent,
-        lerp(0.22, 0.16, clamp01((p - DAYLIGHT_POLARITY_PIVOT) / (1 - DAYLIGHT_POLARITY_PIVOT))),
+        lerp(0.2, 0.16, clamp01((p - DAYLIGHT_POLARITY_PIVOT) / (1 - DAYLIGHT_POLARITY_PIVOT))),
       );
 
   const vars = {
@@ -362,6 +382,7 @@ export function computeDaylightTokens(pos, presetId = DEFAULT_THEME_PRESET) {
     '--text-muted': ink.muted,
     '--accent': ink.accent,
     '--accent-strong': ink.strong,
+    '--accent-soft-ink': dark ? ink.text : p < 0.76 ? ink.text : ink.strong,
     '--accent-grad-from': ink.gradFrom,
     '--accent-rgb': fmtRgb(accentRgb),
     '--shadow-rgb': fmtRgb(surf.shadowRgb),

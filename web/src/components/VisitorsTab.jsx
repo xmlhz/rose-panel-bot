@@ -36,6 +36,7 @@ import {
   prependOlderHistory,
   splitHighlightSegments,
 } from '../lib/chatHistory.js';
+import { useI18n } from '../lib/i18n.jsx';
 import {
   confirmDialog,
   copyText,
@@ -75,19 +76,42 @@ const HISTORY_TIMEOUT_MS = 10000;
 const REPLY_PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
 const STATUS_META = {
-  banned: { label: '已拉黑', tone: 'red' },
-  trusted: { label: '永久信任', tone: 'rose' },
-  verified: { label: '已验证', tone: 'green' },
-  closed: { label: '已结单', tone: 'amber' },
-  pending: { label: '待验证', tone: '' },
+  banned: { label: '已拉黑', labelEn: 'Banned', tone: 'red' },
+  trusted: { label: '永久信任', labelEn: 'Trusted', tone: 'rose' },
+  verified: { label: '已验证', labelEn: 'Verified', tone: 'green' },
+  closed: { label: '已结单', labelEn: 'Closed', tone: 'amber' },
+  pending: { label: '待验证', labelEn: 'Pending', tone: '' },
 };
 
 const PROBATION_REASON_LABELS = {
-  link: '含链接',
-  forwarded: '转发消息',
-  mention: '含 @用户名',
-  contact: '含联系方式',
+  link: { zh: '含链接', en: 'Link' },
+  forwarded: { zh: '转发消息', en: 'Forwarded' },
+  mention: { zh: '含 @用户名', en: '@Mention' },
+  contact: { zh: '含联系方式', en: 'Contact info' },
 };
+
+const WIDE_VIEWPORT_QUERY = '(min-width: 700px)';
+
+function useIsWideViewport() {
+  const [isWide, setIsWide] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(WIDE_VIEWPORT_QUERY).matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(WIDE_VIEWPORT_QUERY);
+    const onChange = (e) => setIsWide(e.matches);
+    setIsWide(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener?.(onChange);
+    return () => mq.removeListener?.(onChange);
+  }, []);
+  return isWide;
+}
 
 export default function VisitorsTab({
   d1Bound = false,
@@ -102,6 +126,16 @@ export default function VisitorsTab({
   onStatsSync,
   onToast,
 }) {
+  const { lang, isEn, L } = useI18n();
+  const statusLabel = (st) => {
+    const m = STATUS_META[st] || STATUS_META.pending;
+    return isEn ? m.labelEn : m.label;
+  };
+  const probationReasonLabel = (reason) => {
+    const entry = PROBATION_REASON_LABELS[reason];
+    return entry ? (isEn ? entry.en : entry.zh) : reason;
+  };
+  const isWide = useIsWideViewport();
   const [visitors, setVisitors] = useState([]);
   const [stats, setStats] = useState({
     total: 0,
@@ -156,6 +190,7 @@ export default function VisitorsTab({
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [highlightMsgId, setHighlightMsgId] = useState('');
   const [highlightQuery, setHighlightQuery] = useState('');
+  const [selectedHitKey, setSelectedHitKey] = useState('');
   const [senderFilter, setSenderFilter] = useState('all'); // all | visitor | admin
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -226,13 +261,21 @@ export default function VisitorsTab({
     []
   );
 
-  const loadList = async (q = search, f = filter) => {
+  const listSeqRef = useRef(0);
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+
+  const loadList = async (q = searchRef.current, f = filterRef.current) => {
+    const seq = ++listSeqRef.current;
     try {
       setLoading(true);
       const params = new URLSearchParams();
       if (q) params.set('q', q);
       if (f && f !== 'all') params.set('filter', f);
       const res = await apiRequest(`/api/admin/visitors?${params.toString()}`);
+      if (seq !== listSeqRef.current) return;
       setVisitors(res.items || []);
       setStats(res.stats || stats);
       if (Array.isArray(res.sourceStats)) {
@@ -255,9 +298,9 @@ export default function VisitorsTab({
         blockedToday: typeof res.blockedToday === 'number' ? res.blockedToday : undefined,
       });
     } catch (err) {
-      onToast(err.message);
+      if (seq === listSeqRef.current) onToast(err.message);
     } finally {
-      setLoading(false);
+      if (seq === listSeqRef.current) setLoading(false);
     }
   };
 
@@ -328,7 +371,7 @@ export default function VisitorsTab({
       }
 
       if (from && to && from > to) {
-        setMsgSearchError('开始日期不能晚于结束日期');
+        setMsgSearchError(L('开始日期不能晚于结束日期', 'Start date cannot be after end date'));
         return;
       }
       searchParams = { q: trimmed, uid: activeUid, from, to };
@@ -369,7 +412,7 @@ export default function VisitorsTab({
       setMsgHasSearched(true);
     } catch (err) {
       if (seq !== searchSeqRef.current) return;
-      setMsgSearchError(err.message || '搜索失败');
+      setMsgSearchError(err.message || L('搜索失败', 'Search failed'));
     } finally {
       if (seq === searchSeqRef.current) {
         setMsgSearching(false);
@@ -517,7 +560,7 @@ export default function VisitorsTab({
       }));
     } catch (err) {
       if (seq === historySeqRef.current && activeUidRef.current === targetUid) {
-        onToast(err.message || '加载更早消息失败');
+        onToast(err.message || L('加载更早消息失败', 'Failed to load older messages'));
       }
     } finally {
       historyInFlightRef.current -= 1;
@@ -554,7 +597,7 @@ export default function VisitorsTab({
       }));
     } catch (err) {
       if (seq === historySeqRef.current && activeUidRef.current === targetUid) {
-        onToast(err.message || '加载更新消息失败');
+        onToast(err.message || L('加载更新消息失败', 'Failed to load newer messages'));
       }
     } finally {
       historyInFlightRef.current -= 1;
@@ -569,7 +612,7 @@ export default function VisitorsTab({
       visitors.find((v) => String(v.userId) === targetUid) ||
       item.visitor || {
         userId: targetUid,
-        displayName: `用户 ${targetUid}`,
+        displayName: L(`用户 ${targetUid}`, `User ${targetUid}`),
         username: '',
         status: 'pending',
       };
@@ -586,6 +629,7 @@ export default function VisitorsTab({
     setReplyPhoto(null);
     setHighlightMsgId('');
     setHighlightQuery(submittedMsgQuery || msgQuery.trim());
+    setSelectedHitKey(`${targetUid}:${item.id}`);
     setHistoryData(EMPTY_HISTORY);
     setHistoryLoading(true);
     haptic('light');
@@ -613,7 +657,7 @@ export default function VisitorsTab({
 
       if (res.aroundFound === false) {
         scrollIntentRef.current = { type: 'bottom' };
-        onToast('该条消息已撤回或已清理，已为你展示最新对话');
+        onToast(L('该条消息已撤回或已清理，已为你展示最新对话', 'Message was recalled or pruned — showing latest chat'));
       } else {
         setHighlightMsgId(item.id);
         scrollIntentRef.current = { type: 'target', msgId: item.id };
@@ -624,7 +668,7 @@ export default function VisitorsTab({
       }
     } catch (err) {
       if (seq === historySeqRef.current && activeUidRef.current === targetUid) {
-        onToast(err.message || '定位消息失败');
+        onToast(err.message || L('定位消息失败', 'Failed to locate message'));
       }
     } finally {
       if (seq === historySeqRef.current) {
@@ -646,6 +690,7 @@ export default function VisitorsTab({
     setReplyPhoto(null);
     setHighlightMsgId('');
     setHighlightQuery('');
+    setSelectedHitKey('');
     setHistoryData(EMPTY_HISTORY);
     haptic('light');
   };
@@ -668,6 +713,7 @@ export default function VisitorsTab({
     setReplyPhoto(null);
     setHighlightMsgId('');
     setHighlightQuery('');
+    setSelectedHitKey('');
   };
 
   // Controlled scroll positioning:
@@ -813,9 +859,13 @@ export default function VisitorsTab({
       const res = await apiRequest('/api/admin/visitors/mark-all-read', { method: 'POST' });
       const count = Number(res?.updatedCount || 0);
       await loadList(search, filter);
-      onToast(count > 0 ? `✅ 已将 ${count} 位访客标为已读` : '✅ 当前没有待回复消息');
+      onToast(
+        count > 0
+          ? L(`✅ 已将 ${count} 位访客标为已读`, `✅ Marked ${count} visitors as read`)
+          : L('✅ 当前没有待回复消息', '✅ No messages awaiting reply')
+      );
     } catch (err) {
-      onToast(err.message || '标为已读失败');
+      onToast(err.message || L('标为已读失败', 'Failed to mark read'));
     } finally {
       setMarkingAllRead(false);
     }
@@ -837,9 +887,10 @@ export default function VisitorsTab({
       const res = await apiRequest(`/api/admin/visitors/${encodeURIComponent(uid)}/reply`, {
         method: 'POST',
         body,
+        timeoutMs: photo ? 30000 : 15000,
       });
       historySeqRef.current += 1;
-      loadList(search, filter);
+      loadList(searchRef.current, filterRef.current);
       // Admin switched to another visitor while the request was in flight: leave that drawer alone
       if (activeUidRef.current === uid) {
         if (res.visitor) setActiveVisitor(res.visitor);
@@ -861,7 +912,7 @@ export default function VisitorsTab({
       // Put the text back (unless the owner already typed something new) and explain why it failed
       if (activeUidRef.current === uid) {
         if (text) setReplyText((cur) => (cur.trim() ? cur : text));
-        onToast(err.message || '发送失败');
+        onToast(err.message || L('发送失败', 'Failed to send'));
       }
     } finally {
       setPendingReplies((list) => list.filter((p) => p.localId !== localId));
@@ -898,7 +949,12 @@ export default function VisitorsTab({
     const id = Number(pmMessageId);
     if (!activeVisitor || !id || recallingIds.has(id)) return;
     const uid = String(activeVisitor.userId);
-    const ok = await confirmDialog('撤回后对方私聊与通知群话题中的这条消息都会被删除，确定撤回吗？');
+    const ok = await confirmDialog(
+      L(
+        '撤回后对方私聊与通知群话题中的这条消息都会被删除，确定撤回吗？',
+        'Recalling deletes this message from both the visitor DM and your forum topic. Continue?'
+      )
+    );
     if (!ok || activeUidRef.current !== uid) return;
     const unhide = () =>
       setRecallingIds((prev) => {
@@ -923,14 +979,14 @@ export default function VisitorsTab({
           ),
         }));
         loadVisitorHistory(uid, { silent: true });
-        onToast('🗑️ 已撤回发给对方的该条消息');
+        onToast(L('🗑️ 已撤回发给对方的该条消息', '🗑️ Message recalled'));
       }
-      loadList(search, filter);
+      loadList(searchRef.current, filterRef.current);
       unhide();
     } catch (err) {
       // Bring the bubble back and say why (e.g. past Telegram's 48-hour limit)
       unhide();
-      if (activeUidRef.current === uid) onToast(err.message || '撤回失败');
+      if (activeUidRef.current === uid) onToast(err.message || L('撤回失败', 'Failed to recall'));
     }
   };
 
@@ -939,12 +995,12 @@ export default function VisitorsTab({
     if (!f) return;
     const type = String(f.type || '').toLowerCase();
     if (type && !REPLY_PHOTO_TYPES.has(type)) {
-      onToast('仅支持发送 JPG / PNG / WebP / GIF 图片');
+      onToast(L('仅支持发送 JPG / PNG / WebP / GIF 图片', 'Only JPG / PNG / WebP / GIF images are supported'));
       e.target.value = '';
       return;
     }
     if (f.size <= 0 || f.size > MAX_REPLY_PHOTO_BYTES) {
-      onToast('单张图片不能超过 10 MB');
+      onToast(L('单张图片不能超过 10 MB', 'Image must be 10 MB or smaller'));
       e.target.value = '';
       return;
     }
@@ -978,24 +1034,32 @@ export default function VisitorsTab({
 
   const handleReview = async (action) => {
     if (!activeVisitor) return;
+    const uid = String(activeVisitor.userId);
     try {
       setActionBusy(true);
       haptic(action === 'ban' ? 'warning' : 'success');
-      const res = await apiRequest(`/api/admin/visitors/${encodeURIComponent(activeVisitor.userId)}/review`, {
+      historySeqRef.current += 1;
+      const res = await apiRequest(`/api/admin/visitors/${encodeURIComponent(uid)}/review`, {
         method: 'POST',
         body: { action },
       });
-      if (res.visitor) {
+      historySeqRef.current += 1;
+      if (res.visitor && activeUidRef.current === uid) {
         setActiveVisitor(res.visitor);
       }
       if (res.alreadyHandled) {
-        onToast('该访客的待审核消息已处理');
+        onToast(L('该访客的待审核消息已处理', 'Pending messages were already handled'));
       } else if (action === 'approve') {
-        onToast(`✅ 已放行并补发 ${res.deliveredCount || 0} 条消息`);
+        onToast(
+          L(
+            `✅ 已放行并补发 ${res.deliveredCount || 0} 条消息`,
+            `✅ Approved & delivered ${res.deliveredCount || 0} message(s)`
+          )
+        );
       } else {
-        onToast('🚫 已拉黑该访客');
+        onToast(L('🚫 已拉黑该访客', '🚫 Visitor banned'));
       }
-      loadList(search, filter);
+      loadList(searchRef.current, filterRef.current);
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -1005,26 +1069,31 @@ export default function VisitorsTab({
 
   const runAction = async (action, extra = {}) => {
     if (!activeVisitor) return;
+    const uid = String(activeVisitor.userId);
     try {
       setActionBusy(true);
       haptic(action === 'ban' ? 'warning' : 'medium');
-      const res = await apiRequest(`/api/admin/visitors/${activeVisitor.userId}/action`, {
+      historySeqRef.current += 1;
+      const res = await apiRequest(`/api/admin/visitors/${uid}/action`, {
         method: 'POST',
         body: { action, ...extra },
       });
-      setActiveVisitor(res.visitor);
-      setNoteDraft(res.visitor.note || '');
+      historySeqRef.current += 1;
+      if (activeUidRef.current === uid) {
+        setActiveVisitor(res.visitor);
+        setNoteDraft(res.visitor.note || '');
+      }
       const labels = {
-        ban: '🚫 已拉黑该访客',
-        unban: '✅ 已解除拉黑',
-        trust: '⭐ 已设为永久信任',
-        reset: '🔄 已重置人机验证',
-        close: '🔒 已关闭对话',
-        open: '🔓 已重新开启对话',
-        note: '📝 备注已保存',
+        ban: L('🚫 已拉黑该访客', '🚫 Visitor banned'),
+        unban: L('✅ 已解除拉黑', '✅ Visitor unbanned'),
+        trust: L('⭐ 已设为永久信任', '⭐ Marked as trusted'),
+        reset: L('🔄 已重置人机验证', '🔄 Verification reset'),
+        close: L('🔒 已关闭对话', '🔒 Conversation closed'),
+        open: L('🔓 已重新开启对话', '🔓 Conversation reopened'),
+        note: L('📝 备注已保存', '📝 Note saved'),
       };
-      onToast(labels[action] || '操作完成');
-      loadList(search, filter);
+      onToast(labels[action] || L('操作完成', 'Done'));
+      loadList(searchRef.current, filterRef.current);
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -1034,26 +1103,35 @@ export default function VisitorsTab({
 
   const handleClearHistory = async (mode) => {
     if (!activeVisitor) return;
+    const uid = String(activeVisitor.userId);
     try {
       setActionBusy(true);
       haptic('warning');
-      const res = await apiRequest(`/api/admin/visitors/${activeVisitor.userId}/clear`, {
+      historySeqRef.current += 1;
+      const res = await apiRequest(`/api/admin/visitors/${uid}/clear`, {
         method: 'POST',
         body: { mode },
       });
-      setActiveVisitor(res.visitor);
-      setHistoryData(EMPTY_HISTORY);
-      setShowClearConfirm(false);
-      setDrawerView('profile');
+      historySeqRef.current += 1;
+      if (activeUidRef.current === uid) {
+        setActiveVisitor(res.visitor);
+        setHistoryData(EMPTY_HISTORY);
+        setShowClearConfirm(false);
+        setDrawerView('profile');
+      }
       if (mode === 'full') {
-        const parts = ['🧹 已清空归档记录'];
-        if (res.deletedTopic) parts.push('已删除管理群话题');
-        if (res.deletedPmCount > 0) parts.push(`已撤回 ${res.deletedPmCount} 条近48h私聊`);
+        const parts = [L('🧹 已清空归档记录', '🧹 Archive cleared')];
+        if (res.deletedTopic) parts.push(L('已删除管理群话题', 'Topic deleted'));
+        if (res.deletedPmCount > 0) {
+          parts.push(
+            L(`已撤回 ${res.deletedPmCount} 条近48h私聊`, `Recalled ${res.deletedPmCount} recent DM(s)`)
+          );
+        }
         onToast(parts.join(' · '));
       } else {
-        onToast('🧹 已清空该访客的图片、链接与统计');
+        onToast(L('🧹 已清空该访客的图片、链接与统计', '🧹 Cleared visitor photos, links & stats'));
       }
-      loadList(search, filter);
+      loadList(searchRef.current, filterRef.current);
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -1076,7 +1154,7 @@ export default function VisitorsTab({
     (l) => senderFilter === 'all' || l.sender === senderFilter
   );
 
-  return (
+  const masterHeader = (
     <>
       <div className="card visitor-summary-card">
         <div className="visitor-summary-row">
@@ -1090,15 +1168,17 @@ export default function VisitorsTab({
             }}
           >
             <MessageSquare size={12} />
-            <span>待回复 {stats.awaitingReply || 0}</span>
+            <span>{L('待回复', 'Awaiting')} {stats.awaitingReply || 0}</span>
           </button>
           <span className="visitor-summary-pill">
             <Users size={12} />
-            <span>活跃 {stats.active || 0} · 信任 {stats.trusted || 0}</span>
+            <span>
+              {L(`活跃 ${stats.active || 0} · 信任 ${stats.trusted || 0}`, `Active ${stats.active || 0} · Trusted ${stats.trusted || 0}`)}
+            </span>
           </span>
           <span className="visitor-summary-pill">
             <ShieldCheck size={12} />
-            <span>拦截 {blockedToday || 0}/{blockedSpamCount || 0}</span>
+            <span>{L('拦截', 'Blocked')} {blockedToday || 0}/{blockedSpamCount || 0}</span>
           </span>
         </div>
 
@@ -1106,12 +1186,23 @@ export default function VisitorsTab({
           <div className="visitor-summary-sub">
             {visitStats && typeof visitStats.thisMonth === 'number' && (
               <span>
-                本月名片访客 <b>{visitStats.thisMonth}</b>（上月 {visitStats.lastMonth ?? 0}）
+                {isEn ? (
+                  <>
+                    Monthly card visits <b>{visitStats.thisMonth}</b> (last mo {visitStats.lastMonth ?? 0})
+                  </>
+                ) : (
+                  <>
+                    本月名片访客 <b>{visitStats.thisMonth}</b>（上月 {visitStats.lastMonth ?? 0}）
+                  </>
+                )}
               </span>
             )}
             {sourceStats.length > 0 && (
               <span>
-                来源：{sourceStats.map((s) => `${s.label} ${s.count}`).join(' · ')}
+                {L('来源：', 'Sources: ')}
+                {sourceStats
+                  .map((s) => `${formatSourceLabel(s.source || s.label, lang)} ${s.count}`)
+                  .join(' · ')}
               </span>
             )}
           </div>
@@ -1119,7 +1210,7 @@ export default function VisitorsTab({
       </div>
 
       {d1Bound && (
-        <div className="search-mode-bar" role="tablist" aria-label="访客视图切换">
+        <div className="search-mode-bar" role="tablist" aria-label={L('访客视图切换', 'Visitor view switch')}>
           <button
             type="button"
             role="tab"
@@ -1130,7 +1221,7 @@ export default function VisitorsTab({
               setSearchMode('visitors');
             }}
           >
-            <Users size={14} /> 访客列表
+            <Users size={14} /> {L('访客列表', 'Visitors')}
           </button>
           <button
             type="button"
@@ -1143,7 +1234,7 @@ export default function VisitorsTab({
               setTimeout(() => msgSearchInputRef.current?.focus(), 40);
             }}
           >
-            <Search size={14} /> 搜聊天记录
+            <Search size={14} /> {L('搜聊天记录', 'Search Chats')}
           </button>
         </div>
       )}
@@ -1163,12 +1254,12 @@ export default function VisitorsTab({
                   runMessageSearch({ append: false });
                 }
               }}
-              placeholder="输入关键词按回车或点搜索…"
+              placeholder={L('输入关键词按回车或点搜索…', 'Type keyword and press Enter…')}
             />
             {msgQuery && (
               <button
                 type="button"
-                aria-label="清空搜索词"
+                aria-label={L('清空搜索词', 'Clear search')}
                 onClick={() => setMsgQuery('')}
                 style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
               >
@@ -1182,16 +1273,16 @@ export default function VisitorsTab({
               disabled={msgSearching || !msgQuery.trim()}
               onClick={() => runMessageSearch({ append: false })}
             >
-              搜索
+              {L('搜索', 'Search')}
             </button>
           </div>
 
           <div className="chip-row" style={{ marginBottom: msgTimeRange === 'custom' || msgUidFilter ? 8 : 10 }}>
             {[
-              { id: '30d', label: '近 30 天' },
-              { id: '7d', label: '近 7 天' },
-              { id: 'all', label: '全部时间' },
-              { id: 'custom', label: '自定义日期' },
+              { id: '30d', label: L('近 30 天', '30 Days') },
+              { id: '7d', label: L('近 7 天', '7 Days') },
+              { id: 'all', label: L('全部时间', 'All Time') },
+              { id: 'custom', label: L('自定义日期', 'Custom') },
             ].map((item) => (
               <button
                 key={item.id}
@@ -1215,15 +1306,15 @@ export default function VisitorsTab({
               <input
                 type="date"
                 className="input search-date-input"
-                aria-label="开始日期"
+                aria-label={L('开始日期', 'Start date')}
                 value={msgDateFrom}
                 onChange={(e) => setMsgDateFrom(e.target.value)}
               />
-              <span className="search-date-sep">至</span>
+              <span className="search-date-sep">{L('至', 'to')}</span>
               <input
                 type="date"
                 className="input search-date-input"
-                aria-label="结束日期"
+                aria-label={L('结束日期', 'End date')}
                 value={msgDateTo}
                 onChange={(e) => setMsgDateTo(e.target.value)}
               />
@@ -1231,31 +1322,33 @@ export default function VisitorsTab({
           )}
 
           <div className="search-filter-row">
-            <select
-              className="input search-visitor-select"
-              aria-label="按访客筛选"
-              value={msgUidFilter}
-              onChange={(e) => {
-                const nextUid = e.target.value;
-                setMsgUidFilter(nextUid);
-                const found = visitors.find((v) => String(v.userId) === nextUid);
-                setMsgUidLabel(found ? found.displayName : '');
-                if (msgHasSearched && msgQuery.trim()) {
-                  runMessageSearch({ append: false, uidOverride: nextUid });
-                }
-              }}
-            >
-              <option value="">全部访客</option>
-              {msgUidFilter && !visitors.some((v) => String(v.userId) === msgUidFilter) && (
-                <option value={msgUidFilter}>{msgUidLabel || `UID ${msgUidFilter}`}</option>
-              )}
-              {visitors.map((v) => (
-                <option key={v.userId} value={v.userId}>
-                  {v.displayName}
-                  {v.username ? ` (@${v.username})` : ''}
-                </option>
-              ))}
-            </select>
+            <span className="select-wrap">
+              <select
+                className="input search-visitor-select"
+                aria-label={L('按访客筛选', 'Filter by visitor')}
+                value={msgUidFilter}
+                onChange={(e) => {
+                  const nextUid = e.target.value;
+                  setMsgUidFilter(nextUid);
+                  const found = visitors.find((v) => String(v.userId) === nextUid);
+                  setMsgUidLabel(found ? found.displayName : '');
+                  if (msgHasSearched && msgQuery.trim()) {
+                    runMessageSearch({ append: false, uidOverride: nextUid });
+                  }
+                }}
+              >
+                <option value="">{L('全部访客', 'All Visitors')}</option>
+                {msgUidFilter && !visitors.some((v) => String(v.userId) === msgUidFilter) && (
+                  <option value={msgUidFilter}>{msgUidLabel || `UID ${msgUidFilter}`}</option>
+                )}
+                {visitors.map((v) => (
+                  <option key={v.userId} value={v.userId}>
+                    {v.displayName}
+                    {v.username ? ` (@${v.username})` : ''}
+                  </option>
+                ))}
+              </select>
+            </span>
             {msgUidFilter && (
               <button
                 type="button"
@@ -1269,7 +1362,7 @@ export default function VisitorsTab({
                   }
                 }}
               >
-                <X size={13} /> 清除访客
+                <X size={13} /> {L('清除访客', 'Clear')}
               </button>
             )}
           </div>
@@ -1277,7 +1370,15 @@ export default function VisitorsTab({
           {!msgUidFilter && unmigratedVisitorsCount > 0 && (
             <div className="search-migrate-hint">
               <span>
-                尚有 <b>{unmigratedVisitorsCount}</b> 位老访客未迁入 D1，暂不参与跨访客全局搜索
+                {isEn ? (
+                  <>
+                    <b>{unmigratedVisitorsCount}</b> legacy visitor(s) not yet migrated to D1 won’t appear in global search
+                  </>
+                ) : (
+                  <>
+                    尚有 <b>{unmigratedVisitorsCount}</b> 位老访客未迁入 D1，暂不参与跨访客全局搜索
+                  </>
+                )}
               </span>
               {onOpenSettings && (
                 <button
@@ -1285,7 +1386,7 @@ export default function VisitorsTab({
                   className="search-inline-link"
                   onClick={() => onOpenSettings('update')}
                 >
-                  <Database size={11} /> 去一键迁移
+                  <Database size={11} /> {L('去一键迁移', 'Migrate Now')}
                 </button>
               )}
             </div>
@@ -1296,125 +1397,6 @@ export default function VisitorsTab({
               ⚠️ {msgSearchError}
             </div>
           )}
-
-          {!msgHasSearched && !msgSearching ? (
-            <div className="card empty-state">
-              <div style={{ fontSize: 26, marginBottom: 6 }}>🔍</div>
-              <div style={{ fontWeight: 600, color: 'var(--text)' }}>检索 D1 聊天记录</div>
-              <div style={{ marginTop: 6, lineHeight: 1.55 }}>
-                输入关键词后按回车或点「搜索」即可查询（默认先搜近 30 天，可切换全部时间），点击结果直接定位到对应气泡。
-              </div>
-              {onOpenSettings && (
-                <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  老访客需打开过聊天或在{' '}
-                  <button
-                    type="button"
-                    className="search-inline-link"
-                    onClick={() => onOpenSettings('update')}
-                  >
-                    <Database size={11} /> 数据存储
-                  </button>{' '}
-                  点过「一键迁移」才会被检索到
-                </div>
-              )}
-            </div>
-          ) : msgSearching ? (
-            <div className="card empty-state">
-              <RefreshCw size={20} className="spin" color="var(--accent)" />
-              <div style={{ marginTop: 8 }}>正在搜索聊天记录…</div>
-            </div>
-          ) : msgHasSearched && msgResults.length === 0 ? (
-            <div className="card empty-state">
-              <div style={{ fontSize: 26, marginBottom: 6 }}>🪹</div>
-              <div>未找到包含「{submittedMsgQuery || msgQuery.trim()}」的聊天记录</div>
-              <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5 }}>
-                可尝试切换到「全部时间」或清除访客筛选；若部分老访客尚未迁移到 D1，可前往{' '}
-                {onOpenSettings ? (
-                  <button
-                    type="button"
-                    className="search-inline-link"
-                    onClick={() => onOpenSettings('update')}
-                  >
-                    数据存储一键迁移
-                  </button>
-                ) : (
-                  '设置 → 版本更新 → 数据存储'
-                )}
-                。
-              </div>
-            </div>
-          ) : (
-            <div className="card">
-              <div className="search-result-head">
-                <span>
-                  找到 {msgResults.length}
-                  {msgHasMore ? '+' : ''} 条匹配消息
-                </span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>点击跳转定位</span>
-              </div>
-              {msgResults.map((item) => {
-                const vInfo = item.visitor || { userId: item.uid, displayName: `用户 ${item.uid}` };
-                const snippetText = item.text || item.mediaTag || (item.hasPhoto ? '[图片]' : item.hasSticker ? '[贴纸]' : '[消息]');
-                return (
-                  <div
-                    key={`${item.uid}:${item.id}`}
-                    className="list-row search-hit-row"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => openMessageInChat(item)}
-                  >
-                    <Avatar userId={vInfo.userId} name={vInfo.displayName} size="sm" />
-                    <div className="row-main">
-                      <div className="row-title" style={{ fontSize: 13 }}>
-                        <span
-                          style={{
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {vInfo.displayName}
-                        </span>
-                        <span
-                          className={`pill ${item.sender === 'admin' ? 'rose' : ''}`}
-                          style={{ padding: '1px 7px', fontSize: 10 }}
-                        >
-                          {item.sender === 'admin' ? '我' : '对方'}
-                        </span>
-                        {item.hasPhoto && (
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>🖼️</span>
-                        )}
-                      </div>
-                      <div className="search-hit-snippet">
-                        {renderHighlightedText(snippetText, submittedMsgQuery || msgQuery.trim())}
-                      </div>
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0, fontSize: 11, color: 'var(--text-muted)' }}>
-                      {formatTimeAgo(item.at)}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {msgHasMore && msgNextCursor && (
-                <div style={{ paddingTop: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-subtle btn-sm btn-block"
-                    disabled={msgLoadingMore}
-                    onClick={() => runMessageSearch({ append: true, cursor: msgNextCursor })}
-                  >
-                    {msgLoadingMore ? (
-                      <>
-                        <RefreshCw size={13} className="spin" /> 加载更多结果…
-                      </>
-                    ) : (
-                      '加载更多搜索结果'
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
         </>
       ) : (
         <>
@@ -1423,7 +1405,7 @@ export default function VisitorsTab({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索昵称 / @用户名 / UID / 备注"
+              placeholder={L('搜索昵称 / @用户名 / UID / 备注', 'Search name / @username / UID / note')}
             />
             {search && (
               <button
@@ -1438,12 +1420,12 @@ export default function VisitorsTab({
 
           <div className="chip-row">
             {[
-              { id: 'all', label: `全部 ${stats.total}` },
-              { id: 'awaiting', label: '待回复', count: stats.awaitingReply || 0, hasBadge: true, isAlert: false },
-              { id: 'pending', label: '待审核', count: stats.pendingReview || 0, hasBadge: true, isAlert: true },
-              { id: 'trusted', label: `信任 ${stats.trusted}` },
-              { id: 'banned', label: `已拉黑 ${stats.banned}` },
-              { id: 'closed', label: `已结单 ${stats.closed}` },
+              { id: 'all', label: `${L('全部', 'All')} ${stats.total}` },
+              { id: 'awaiting', label: L('待回复', 'Awaiting'), count: stats.awaitingReply || 0, hasBadge: true, isAlert: false },
+              { id: 'pending', label: L('待审核', 'Review'), count: stats.pendingReview || 0, hasBadge: true, isAlert: true },
+              { id: 'trusted', label: `${L('信任', 'Trusted')} ${stats.trusted}` },
+              { id: 'banned', label: `${L('已拉黑', 'Banned')} ${stats.banned}` },
+              { id: 'closed', label: `${L('已结单', 'Closed')} ${stats.closed}` },
             ].map((item) => (
               <button
                 key={item.id}
@@ -1473,7 +1455,7 @@ export default function VisitorsTab({
               }}
             >
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                点开「聊过」查看消息会自动消掉待回复
+                {L('点开「聊过」查看消息会自动消掉待回复', 'Opening Chat clears the awaiting-reply tag automatically')}
               </span>
               <button
                 type="button"
@@ -1482,145 +1464,274 @@ export default function VisitorsTab({
                 disabled={markingAllRead}
                 onClick={handleMarkAllRead}
               >
-                <CheckCircle2 size={13} /> {markingAllRead ? '处理中…' : '全部标为已读'}
+                <CheckCircle2 size={13} /> {markingAllRead ? L('处理中…', 'Working…') : L('全部标为已读', 'Mark All Read')}
               </button>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="card empty-state">
-              <RefreshCw size={20} className="spin" color="var(--accent)" />
-              <div style={{ marginTop: 8 }}>加载访客记录中…</div>
-            </div>
-          ) : visitors.length === 0 ? (
-            <div className="card empty-state">
-              <div style={{ fontSize: 28, marginBottom: 8 }}>💬</div>
-              <div>暂无符合条件的私聊访客</div>
-              <div style={{ marginTop: 6 }}>当有人私聊你的机器人时，资料与聊天媒体会自动记录在这里。</div>
-            </div>
-          ) : (
-            <div className="card">
-              {visitors.map((v) => {
-                const meta = STATUS_META[v.status] || STATUS_META.pending;
-                return (
-                  <div
-                    className="list-row"
-                    key={v.userId}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => openDetail(v)}
-                  >
-                    <Avatar userId={v.userId} name={v.displayName} size="sm" />
-                    <div className="row-main">
-                      <div className="row-title">
-                        <span
-                          style={{
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {v.displayName}
-                        </span>
-                        <span className={`pill ${meta.tone}`} style={{ padding: '2px 8px', fontSize: 11 }}>
-                          {meta.label}
-                        </span>
-                        {v.awaitingReply && (
-                          <span className="pill rose" style={{ padding: '2px 7px', fontSize: 10 }}>
-                            待回复
-                          </span>
-                        )}
-                        {v.pendingReview?.length > 0 && (
-                          <span className="pill red" style={{ padding: '2px 7px', fontSize: 10 }}>
-                            待审核 {v.pendingReview.length}
-                          </span>
-                        )}
-                      </div>
-                      <div className="row-desc">
-                        {v.note
-                          ? `📝 ${v.note}`
-                          : v.last_preview ||
-                            v.pendingReview?.[v.pendingReview.length - 1]?.preview ||
-                            (v.username ? `@${v.username}` : `UID ${v.userId}`)}
-                      </div>
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        {formatTimeAgo(v.last_seen_at)}
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginTop: 3 }}>
-                        共 {v.msg_count} 条
-                        {(v.photo_count > 0 || v.link_count > 0) && (
-                          <span style={{ color: 'var(--text-muted)', fontWeight: 500, marginLeft: 4 }}>
-                            {v.photo_count > 0 ? `🖼${v.photo_count}` : ''}
-                            {v.link_count > 0 ? ` 🔗${v.link_count}` : ''}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           )}
         </>
       )}
+    </>
+  );
 
-      {/* Visitor Profile, Photos Gallery, Links List & Moderation Bottom Sheet */}
-      {activeVisitor && (
-        <div className="sheet-backdrop" onClick={closeDetail}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-handle" />
-
-            {/* Sheet Header */}
-            <div className="sheet-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {drawerView !== 'profile' && (
-                  <button className="icon-btn" onClick={() => setDrawerView('profile')}>
-                    <ArrowLeft size={16} />
+  const masterList =
+    d1Bound && searchMode === 'messages' ? (
+      !msgHasSearched && !msgSearching ? (
+        <div className="card empty-state">
+          <div style={{ fontSize: 26, marginBottom: 6 }}>🔍</div>
+          <div style={{ fontWeight: 600, color: 'var(--text)' }}>{L('检索 D1 聊天记录', 'Search D1 Chat History')}</div>
+          <div style={{ marginTop: 6, lineHeight: 1.55 }}>
+            {L(
+              '输入关键词后按回车或点「搜索」即可查询（默认先搜近 30 天，可切换全部时间），点击结果直接定位到对应气泡。',
+              'Type a keyword and press Enter to search (defaults to last 30 days; switch to All Time anytime). Tap any hit to jump straight to that message.'
+            )}
+          </div>
+          {onOpenSettings && (
+            <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--text-muted)' }}>
+              {isEn ? (
+                <>
+                  Legacy visitors become searchable once opened or migrated via{' '}
+                  <button
+                    type="button"
+                    className="search-inline-link"
+                    onClick={() => onOpenSettings('update')}
+                  >
+                    <Database size={11} /> Data Storage
                   </button>
+                </>
+              ) : (
+                <>
+                  老访客需打开过聊天或在{' '}
+                  <button
+                    type="button"
+                    className="search-inline-link"
+                    onClick={() => onOpenSettings('update')}
+                  >
+                    <Database size={11} /> 数据存储
+                  </button>{' '}
+                  点过「一键迁移」才会被检索到
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      ) : msgSearching ? (
+        <div className="card empty-state">
+          <RefreshCw size={20} className="spin" color="var(--accent)" />
+          <div style={{ marginTop: 8 }}>{L('正在搜索聊天记录…', 'Searching chat history…')}</div>
+        </div>
+      ) : msgHasSearched && msgResults.length === 0 ? (
+        <div className="card empty-state">
+          <div style={{ fontSize: 26, marginBottom: 6 }}>🪹</div>
+          <div>
+            {L(
+              `未找到包含「${submittedMsgQuery || msgQuery.trim()}」的聊天记录`,
+              `No messages matching "${submittedMsgQuery || msgQuery.trim()}"`
+            )}
+          </div>
+          <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5 }}>
+            {isEn ? (
+              <>
+                Try switching to "All Time" or clearing the visitor filter. For legacy KV visitors, run{' '}
+                {onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="search-inline-link"
+                    onClick={() => onOpenSettings('update')}
+                  >
+                    1-Click D1 Migration
+                  </button>
+                ) : (
+                  'Settings → Updates → Data Storage'
                 )}
-                <div className="sheet-title">
-                  {drawerView === 'chat'
-                    ? `与 ${activeVisitor.displayName} 对话`
-                    : drawerView === 'photos'
-                      ? `往来图片 (${historyData.photos.length})`
-                      : drawerView === 'links'
-                        ? `往来链接 (${historyData.links.length})`
-                        : '访客资料与聊天记录'}
+                .
+              </>
+            ) : (
+              <>
+                可尝试切换到「全部时间」或清除访客筛选；若部分老访客尚未迁移到 D1，可前往{' '}
+                {onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="search-inline-link"
+                    onClick={() => onOpenSettings('update')}
+                  >
+                    数据存储一键迁移
+                  </button>
+                ) : (
+                  '设置 → 版本更新 → 数据存储'
+                )}
+                。
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="card">
+          <div className="search-result-head">
+            <span>
+              {L(
+                `找到 ${msgResults.length}${msgHasMore ? '+' : ''} 条匹配消息`,
+                `${msgResults.length}${msgHasMore ? '+' : ''} matching message(s)`
+              )}
+            </span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{L('点击跳转定位', 'Tap to jump')}</span>
+          </div>
+          {msgResults.map((item) => {
+            const vInfo = item.visitor || { userId: item.uid, displayName: L(`用户 ${item.uid}`, `User ${item.uid}`) };
+            const snippetText =
+              item.text ||
+              item.mediaTag ||
+              (item.hasPhoto ? L('[图片]', '[Photo]') : item.hasSticker ? L('[贴纸]', '[Sticker]') : L('[消息]', '[Message]'));
+            const isSelected = Boolean(
+              activeVisitor &&
+                String(activeVisitor.userId) === String(item.uid) &&
+                selectedHitKey === `${item.uid}:${item.id}`
+            );
+            return (
+              <div
+                key={`${item.uid}:${item.id}`}
+                className={`list-row visitors-row search-hit-row ${isSelected ? 'is-selected' : ''}`}
+                style={{ cursor: 'pointer' }}
+                onClick={() => openMessageInChat(item)}
+              >
+                <Avatar userId={vInfo.userId} name={vInfo.displayName} size="sm" />
+                <div className="row-main">
+                  <div className="row-title" style={{ fontSize: 13 }}>
+                    <span
+                      style={{
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {vInfo.displayName}
+                    </span>
+                    <span
+                      className={`pill ${item.sender === 'admin' ? 'rose' : ''}`}
+                      style={{ padding: '1px 7px', fontSize: 10 }}
+                    >
+                      {item.sender === 'admin' ? L('我', 'Me') : L('对方', 'Them')}
+                    </span>
+                    {item.hasPhoto && (
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>🖼️</span>
+                    )}
+                  </div>
+                  <div className="search-hit-snippet">
+                    {renderHighlightedText(snippetText, submittedMsgQuery || msgQuery.trim())}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0, fontSize: 11, color: 'var(--text-muted)' }}>
+                  {formatTimeAgo(item.at, lang)}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                {drawerView === 'chat' && d1Bound && (
-                  <button
-                    className="icon-btn"
-                    title="搜索与 TA 的聊天记录"
-                    onClick={() => {
-                      const targetUid = String(activeVisitor.userId);
-                      const targetName = activeVisitor.displayName;
-                      closeDetail();
-                      setSearchMode('messages');
-                      setMsgUidFilter(targetUid);
-                      setMsgUidLabel(targetName);
-                      setTimeout(() => msgSearchInputRef.current?.focus(), 60);
+            );
+          })}
+
+          {msgHasMore && msgNextCursor && (
+            <div style={{ paddingTop: 10 }}>
+              <button
+                type="button"
+                className="btn btn-subtle btn-sm btn-block"
+                disabled={msgLoadingMore}
+                onClick={() => runMessageSearch({ append: true, cursor: msgNextCursor })}
+              >
+                {msgLoadingMore ? (
+                  <>
+                    <RefreshCw size={13} className="spin" /> {L('加载更多结果…', 'Loading more…')}
+                  </>
+                ) : (
+                  L('加载更多搜索结果', 'Load More Results')
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      )
+    ) : loading ? (
+      <div className="card empty-state">
+        <RefreshCw size={20} className="spin" color="var(--accent)" />
+        <div style={{ marginTop: 8 }}>{L('加载访客记录中…', 'Loading visitors…')}</div>
+      </div>
+    ) : visitors.length === 0 ? (
+      <div className="card empty-state">
+        <div style={{ fontSize: 28, marginBottom: 8 }}>💬</div>
+        <div>{L('暂无符合条件的私聊访客', 'No matching visitors')}</div>
+        <div style={{ marginTop: 6 }}>
+          {L(
+            '当有人私聊你的机器人时，资料与聊天媒体会自动记录在这里。',
+            'When someone messages your bot, their profile and shared media appear here automatically.'
+          )}
+        </div>
+      </div>
+    ) : (
+      <div className="card">
+        {visitors.map((v) => {
+          const meta = STATUS_META[v.status] || STATUS_META.pending;
+          const isSelected = Boolean(activeVisitor && String(activeVisitor.userId) === String(v.userId));
+          return (
+            <div
+              className={`list-row visitors-row ${isSelected ? 'is-selected' : ''}`}
+              key={v.userId}
+              style={{ cursor: 'pointer' }}
+              onClick={() => openDetail(v)}
+            >
+              <Avatar userId={v.userId} name={v.displayName} size="sm" />
+              <div className="row-main">
+                <div className="row-title">
+                  <span
+                    style={{
+                      minWidth: 0,
+                      flex: '0 1 auto',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
                     }}
                   >
-                    <Search size={14} />
-                  </button>
-                )}
-                {drawerView === 'chat' && (
-                  <button
-                    className="icon-btn"
-                    title="刷新对话"
-                    onClick={() => loadVisitorHistory(activeVisitor.userId)}
-                  >
-                    <RefreshCw size={14} className={historyLoading ? 'spin' : ''} />
-                  </button>
-                )}
-                <button className="icon-btn" onClick={closeDetail}>
-                  <X size={16} />
-                </button>
+                    {v.displayName}
+                  </span>
+                  <span className={`pill ${meta.tone}`} style={{ padding: '2px 8px', fontSize: 11 }}>
+                    {statusLabel(v.status)}
+                  </span>
+                  {v.awaitingReply && (
+                    <span className="pill rose" style={{ padding: '2px 7px', fontSize: 10 }}>
+                      {L('待回复', 'Reply')}
+                    </span>
+                  )}
+                  {v.pendingReview?.length > 0 && (
+                    <span className="pill red" style={{ padding: '2px 7px', fontSize: 10 }}>
+                      {L('待审核', 'Review')} {v.pendingReview.length}
+                    </span>
+                  )}
+                </div>
+                <div className="row-desc">
+                  {v.note
+                    ? `📝 ${v.note}`
+                    : v.last_preview ||
+                      v.pendingReview?.[v.pendingReview.length - 1]?.preview ||
+                      (v.username ? `@${v.username}` : `UID ${v.userId}`)}
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {formatTimeAgo(v.last_seen_at, lang)}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginTop: 3 }}>
+                  {L(`共 ${v.msg_count} 条`, `${v.msg_count} msgs`)}
+                  {(v.photo_count > 0 || v.link_count > 0) && (
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 500, marginLeft: 4 }}>
+                      {v.photo_count > 0 ? `🖼${v.photo_count}` : ''}
+                      {v.link_count > 0 ? ` 🔗${v.link_count}` : ''}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+          );
+        })}
+      </div>
+    );
+
+  const detailBody = activeVisitor ? (
+    <>
 
             {/* SUB-VIEW 3: DIRECT IN-PANEL CHAT & MESSAGE LOG */}
             {drawerView === 'chat' && (
@@ -1637,16 +1748,16 @@ export default function VisitorsTab({
                         >
                           {loadingOlder ? (
                             <>
-                              <RefreshCw size={12} className="spin" /> 正在加载更早消息…
+                              <RefreshCw size={12} className="spin" /> {L('正在加载更早消息…', 'Loading older…')}
                             </>
                           ) : (
                             <>
-                              <ArrowUp size={12} /> 加载更早消息
+                              <ArrowUp size={12} /> {L('加载更早消息', 'Load Older Messages')}
                             </>
                           )}
                         </button>
                       ) : (
-                        <span className="chat-history-end">已显示全部历史消息</span>
+                        <span className="chat-history-end">{L('已显示全部历史消息', 'All history loaded')}</span>
                       )}
                     </div>
                   )}
@@ -1654,16 +1765,24 @@ export default function VisitorsTab({
                   {historyLoading && historyData.messages.length === 0 ? (
                     <div className="empty-state" style={{ margin: 'auto 0' }}>
                       <RefreshCw size={20} className="spin" color="var(--accent)" />
-                      <div style={{ marginTop: 8 }}>正在加载最近对话…</div>
+                      <div style={{ marginTop: 8 }}>{L('正在加载最近对话…', 'Loading recent chat…')}</div>
                     </div>
                   ) : historyData.messages.length === 0 && !pendingReplies.some((p) => p.uid === String(activeVisitor.userId)) ? (
                     <div className="empty-state" style={{ margin: 'auto 0' }}>
                       <div style={{ fontSize: 26, marginBottom: 6 }}>💬</div>
-                      <div style={{ fontWeight: 600, color: 'var(--text)' }}>直接在下方打字或发图给 TA</div>
+                      <div style={{ fontWeight: 600, color: 'var(--text)' }}>
+                        {L('直接在下方打字或发图给 TA', 'Type or send a photo below')}
+                      </div>
                       <div style={{ marginTop: 6, lineHeight: 1.5 }}>
                         {activeVisitor.last_preview
-                          ? `最近一条摘要：「${activeVisitor.last_preview}」· 新收发的消息会实时保存在这里（同步抄送通知群话题）`
-                          : '发出的消息会通过机器人立即送达对方，并自动同步到你的通知群话题'}
+                          ? L(
+                              `最近一条摘要：「${activeVisitor.last_preview}」· 新收发的消息会实时保存在这里（同步抄送通知群话题）`,
+                              `Last preview: "${activeVisitor.last_preview}" · New messages save here live and sync to your forum topic`
+                            )
+                          : L(
+                              '发出的消息会通过机器人立即送达对方，并自动同步到你的通知群话题',
+                              'Messages deliver immediately via the bot and sync to your forum topic'
+                            )}
                       </div>
                     </div>
                   ) : (
@@ -1700,7 +1819,7 @@ export default function VisitorsTab({
                                 src={m.stickerUrl}
                                 format={m.stickerFormat || 'webp'}
                                 size={120}
-                                fallback={<div className="chat-sticker-fallback">{m.mediaTag || '[贴纸]'}</div>}
+                                fallback={<div className="chat-sticker-fallback">{m.mediaTag || L('[贴纸]', '[Sticker]')}</div>}
                               />
                             ) : m.text ? (
                               <div>
@@ -1720,8 +1839,8 @@ export default function VisitorsTab({
                             {m.visitorReaction && (
                               <span
                                 className="chat-reaction-pill"
-                                title="对方的回应"
-                                aria-label={`对方的回应：${m.visitorReaction}`}
+                                title={L('对方的回应', 'Visitor reaction')}
+                                aria-label={L(`对方的回应：${m.visitorReaction}`, `Visitor reacted: ${m.visitorReaction}`)}
                               >
                                 {m.visitorReaction}
                               </span>
@@ -1729,20 +1848,20 @@ export default function VisitorsTab({
                             {m.ownerReaction && (
                               <span
                                 className="chat-reaction-pill mine"
-                                title="我的回应"
-                                aria-label={`我的回应：${m.ownerReaction}`}
+                                title={L('我的回应', 'My reaction')}
+                                aria-label={L(`我的回应：${m.ownerReaction}`, `My reaction: ${m.ownerReaction}`)}
                               >
                                 {m.ownerReaction}
                               </span>
                             )}
-                            <span>{formatTimeAgo(m.at)}</span>
+                            <span>{formatTimeAgo(m.at, lang)}</span>
                             {isMe && m.pmMessageId && (
                               <button
                                 type="button"
                                 className="chat-recall-btn"
                                 onClick={() => handleRecallBubble(m.pmMessageId)}
                               >
-                                撤回
+                                {L('撤回', 'Recall')}
                               </button>
                             )}
                           </div>
@@ -1761,11 +1880,11 @@ export default function VisitorsTab({
                       >
                         {loadingNewer ? (
                           <>
-                            <RefreshCw size={12} className="spin" /> 加载更新消息…
+                            <RefreshCw size={12} className="spin" /> {L('加载更新消息…', 'Loading newer…')}
                           </>
                         ) : (
                           <>
-                            <ArrowDown size={12} /> 加载更新消息
+                            <ArrowDown size={12} /> {L('加载更新消息', 'Load Newer')}
                           </>
                         )}
                       </button>
@@ -1775,7 +1894,7 @@ export default function VisitorsTab({
                         disabled={historyLoading}
                         onClick={() => loadVisitorHistory(activeVisitor.userId, { silent: false })}
                       >
-                        回到最新消息
+                        {L('回到最新消息', 'Jump to Latest')}
                       </button>
                     </div>
                   )}
@@ -1788,7 +1907,7 @@ export default function VisitorsTab({
                           {p.text ? <div>{p.text}</div> : null}
                         </div>
                         <div className="chat-meta">
-                          <span>发送中…</span>
+                          <span>{L('发送中…', 'Sending…')}</span>
                         </div>
                       </div>
                     ))}
@@ -1799,7 +1918,7 @@ export default function VisitorsTab({
                   {replyPhoto && (
                     <div className="chat-pending-img">
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        🖼️ 已选图片：{replyPhoto.name || '相册图片'}
+                        🖼️ {L('已选图片：', 'Selected photo: ')}{replyPhoto.name || L('相册图片', 'Photo')}
                       </span>
                       <button
                         type="button"
@@ -1822,7 +1941,7 @@ export default function VisitorsTab({
                     <button
                       type="button"
                       className="icon-btn accent"
-                      title="发送图片"
+                      title={L('发送图片', 'Send photo')}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <ImagePlus size={16} />
@@ -1840,7 +1959,12 @@ export default function VisitorsTab({
                           handleSendReply();
                         }
                       }}
-                      placeholder={replyPhoto ? '可选：添加图片说明…' : `回复 ${activeVisitor.displayName}…`}
+                      placeholder={(() => {
+                        if (replyPhoto) return L('可选：添加图片说明…', 'Optional caption…');
+                        const chars = Array.from(String(activeVisitor.displayName || '').trim());
+                        const shortName = chars.length > 12 ? `${chars.slice(0, 12).join('')}…` : chars.join('');
+                        return L(`回复 ${shortName}…`, `Reply to ${shortName}…`);
+                      })()}
                     />
 
                     <button
@@ -1850,7 +1974,7 @@ export default function VisitorsTab({
                       disabled={!replyText.trim() && !replyPhoto}
                       onClick={handleSendReply}
                     >
-                      <Send size={14} /> 发送
+                      <Send size={14} /> {L('发送', 'Send')}
                     </button>
                   </div>
                 </div>
@@ -1862,14 +1986,14 @@ export default function VisitorsTab({
               <div>
                 <div className="chip-row">
                   {[
-                    { id: 'all', label: `全部 ${historyData.photos.length}` },
+                    { id: 'all', label: `${L('全部', 'All')} ${historyData.photos.length}` },
                     {
                       id: 'visitor',
-                      label: `对方发来 ${historyData.photos.filter((p) => p.sender === 'visitor').length}`,
+                      label: `${L('对方发来', 'Received')} ${historyData.photos.filter((p) => p.sender === 'visitor').length}`,
                     },
                     {
                       id: 'admin',
-                      label: `我发出的 ${historyData.photos.filter((p) => p.sender === 'admin').length}`,
+                      label: `${L('我发出的', 'Sent')} ${historyData.photos.filter((p) => p.sender === 'admin').length}`,
                     },
                   ].map((f) => (
                     <button
@@ -1885,13 +2009,15 @@ export default function VisitorsTab({
                 {historyLoading ? (
                   <div className="card empty-state">
                     <RefreshCw size={20} className="spin" color="var(--accent)" />
-                    <div style={{ marginTop: 8 }}>正在加载往来图片…</div>
+                    <div style={{ marginTop: 8 }}>{L('正在加载往来图片…', 'Loading photos…')}</div>
                   </div>
                 ) : filteredPhotos.length === 0 ? (
                   <div className="card empty-state">
                     <div style={{ fontSize: 28, marginBottom: 8 }}>🖼️</div>
-                    <div>暂无归档图片</div>
-                    <div style={{ marginTop: 6 }}>今后双方发送的图片都会自动归档在此处</div>
+                    <div>{L('暂无归档图片', 'No archived photos')}</div>
+                    <div style={{ marginTop: 6 }}>
+                      {L('今后双方发送的图片都会自动归档在此处', 'Photos exchanged with this visitor are archived here automatically')}
+                    </div>
                   </div>
                 ) : (
                   <div className="photo-grid">
@@ -1904,7 +2030,7 @@ export default function VisitorsTab({
                       >
                         <img src={p.thumbUrl} alt={p.caption || 'chat photo'} loading="lazy" />
                         <span className={`photo-sender-tag ${p.sender === 'admin' ? 'me' : ''}`}>
-                          {p.sender === 'admin' ? '我' : '对方'}
+                          {p.sender === 'admin' ? L('我', 'Me') : L('对方', 'Them')}
                         </span>
                       </button>
                     ))}
@@ -1918,14 +2044,14 @@ export default function VisitorsTab({
               <div>
                 <div className="chip-row">
                   {[
-                    { id: 'all', label: `全部 ${historyData.links.length}` },
+                    { id: 'all', label: `${L('全部', 'All')} ${historyData.links.length}` },
                     {
                       id: 'visitor',
-                      label: `对方发来 ${historyData.links.filter((l) => l.sender === 'visitor').length}`,
+                      label: `${L('对方发来', 'Received')} ${historyData.links.filter((l) => l.sender === 'visitor').length}`,
                     },
                     {
                       id: 'admin',
-                      label: `我发出的 ${historyData.links.filter((l) => l.sender === 'admin').length}`,
+                      label: `${L('我发出的', 'Sent')} ${historyData.links.filter((l) => l.sender === 'admin').length}`,
                     },
                   ].map((f) => (
                     <button
@@ -1941,13 +2067,15 @@ export default function VisitorsTab({
                 {historyLoading ? (
                   <div className="card empty-state">
                     <RefreshCw size={20} className="spin" color="var(--accent)" />
-                    <div style={{ marginTop: 8 }}>正在加载往来链接…</div>
+                    <div style={{ marginTop: 8 }}>{L('正在加载往来链接…', 'Loading links…')}</div>
                   </div>
                 ) : filteredLinks.length === 0 ? (
                   <div className="card empty-state">
                     <div style={{ fontSize: 28, marginBottom: 8 }}>🔗</div>
-                    <div>暂无归档链接</div>
-                    <div style={{ marginTop: 6 }}>今后双方发送的网址和 TG 链接会自动归档在此处</div>
+                    <div>{L('暂无归档链接', 'No archived links')}</div>
+                    <div style={{ marginTop: 6 }}>
+                      {L('今后双方发送的网址和 TG 链接会自动归档在此处', 'URLs and Telegram links shared in chat are archived here automatically')}
+                    </div>
                   </div>
                 ) : (
                   <div className="card">
@@ -1956,7 +2084,7 @@ export default function VisitorsTab({
                         <div className="row-main" style={{ cursor: 'pointer' }} onClick={() => openExternalUrl(item.url)}>
                           <div className="row-title" style={{ fontSize: 13 }}>
                             <span className={`pill ${item.sender === 'admin' ? 'rose' : ''}`} style={{ padding: '2px 7px', fontSize: 10 }}>
-                              {item.sender === 'admin' ? '我' : '对方'}
+                              {item.sender === 'admin' ? L('我', 'Me') : L('对方', 'Them')}
                             </span>
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {hostnameOf(item.url)}
@@ -1966,17 +2094,17 @@ export default function VisitorsTab({
                             {item.url}
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                            {formatTimeAgo(item.at)}
+                            {formatTimeAgo(item.at, lang)}
                             {item.snippet && item.snippet !== item.url ? ` · ${item.snippet}` : ''}
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
                           <button
                             className="icon-btn"
-                            title="复制链接"
+                            title={L('复制链接', 'Copy link')}
                             onClick={async () => {
                               await copyText(item.url);
-                              onToast('已复制链接');
+                              onToast(L('已复制链接', 'Link copied'));
                             }}
                           >
                             <Copy size={14} />
@@ -1985,7 +2113,7 @@ export default function VisitorsTab({
                             className="btn btn-soft btn-sm"
                             onClick={() => openExternalUrl(item.url)}
                           >
-                            打开 <ExternalLink size={12} />
+                            {L('打开', 'Open')} <ExternalLink size={12} />
                           </button>
                         </div>
                       </div>
@@ -2001,8 +2129,13 @@ export default function VisitorsTab({
                 {Array.isArray(activeVisitor.pendingReview) && activeVisitor.pendingReview.length > 0 && (
                   <div className="card review-card">
                     <div className="review-card-head">
-                      <span>🛡️ 新访客消息待审核（{activeVisitor.pendingReview.length} 条）</span>
-                      <span className="review-card-hint">放行后按顺序补发</span>
+                      <span>
+                        🛡️ {L(
+                          `新访客消息待审核（${activeVisitor.pendingReview.length} 条）`,
+                          `Pending Review (${activeVisitor.pendingReview.length})`
+                        )}
+                      </span>
+                      <span className="review-card-hint">{L('放行后按顺序补发', 'Delivered in order on approval')}</span>
                     </div>
                     <div className="review-item-list">
                       {activeVisitor.pendingReview.map((item, idx) => (
@@ -2011,15 +2144,15 @@ export default function VisitorsTab({
                             <div className="review-reason-tags">
                               {(item.reasons || []).map((r) => (
                                 <span key={r} className="pill amber" style={{ padding: '1px 7px', fontSize: 10 }}>
-                                  {PROBATION_REASON_LABELS[r] || r}
+                                  {probationReasonLabel(r)}
                                 </span>
                               ))}
                             </div>
                             <span className="review-item-time">
-                              {formatTimeAgo(typeof item.at === 'number' ? new Date(item.at).toISOString() : item.at)}
+                              {formatTimeAgo(typeof item.at === 'number' ? new Date(item.at).toISOString() : item.at, lang)}
                             </span>
                           </div>
-                          <div className="review-item-text">{item.preview || '[消息]'}</div>
+                          <div className="review-item-text">{item.preview || L('[消息]', '[Message]')}</div>
                         </div>
                       ))}
                     </div>
@@ -2030,7 +2163,7 @@ export default function VisitorsTab({
                         disabled={actionBusy}
                         onClick={() => handleReview('approve')}
                       >
-                        ✅ 放行
+                        ✅ {L('放行', 'Approve')}
                       </button>
                       <button
                         type="button"
@@ -2038,7 +2171,7 @@ export default function VisitorsTab({
                         disabled={actionBusy}
                         onClick={() => handleReview('ban')}
                       >
-                        🚫 拉黑
+                        🚫 {L('拉黑', 'Ban')}
                       </button>
                     </div>
                   </div>
@@ -2052,11 +2185,11 @@ export default function VisitorsTab({
                       <span
                         className={`pill ${(STATUS_META[activeVisitor.status] || STATUS_META.pending).tone}`}
                       >
-                        {(STATUS_META[activeVisitor.status] || STATUS_META.pending).label}
+                        {statusLabel(activeVisitor.status)}
                       </span>
                     </div>
                     <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-                      {activeVisitor.username ? `@${activeVisitor.username}` : '未设置用户名'} · UID{' '}
+                      {activeVisitor.username ? `@${activeVisitor.username}` : L('未设置用户名', 'No username')} · UID{' '}
                       {activeVisitor.userId}
                     </div>
                     <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
@@ -2064,17 +2197,17 @@ export default function VisitorsTab({
                         className="btn btn-subtle btn-sm"
                         onClick={async () => {
                           await copyText(activeVisitor.userId);
-                          onToast('已复制 UID');
+                          onToast(L('已复制 UID', 'UID copied'));
                         }}
                       >
-                        <Copy size={12} /> 复制 UID
+                        <Copy size={12} /> {L('复制 UID', 'Copy UID')}
                       </button>
                       {activeVisitor.username && (
                         <button
                           className="btn btn-soft btn-sm"
                           onClick={() => openExternalUrl(`https://t.me/${activeVisitor.username}`)}
                         >
-                          TG 主页 <ExternalLink size={12} />
+                          {L('TG 主页', 'Profile')} <ExternalLink size={12} />
                         </button>
                       )}
                       {activeVisitor.topicLink && (
@@ -2082,7 +2215,7 @@ export default function VisitorsTab({
                           className="btn btn-soft btn-sm"
                           onClick={() => openExternalUrl(activeVisitor.topicLink)}
                         >
-                          去话题 <ExternalLink size={12} />
+                          {L('去话题', 'Topic')} <ExternalLink size={12} />
                         </button>
                       )}
                     </div>
@@ -2098,11 +2231,11 @@ export default function VisitorsTab({
                   >
                     <div className="stat-action-top">
                       <MessageSquare size={15} color="var(--accent)" />
-                      <span>聊过</span>
+                      <span>{L('聊过', 'Chat')}</span>
                     </div>
-                    <div className="stat-action-num">{activeVisitor.msg_count} 条</div>
+                    <div className="stat-action-num">{L(`${activeVisitor.msg_count} 条`, `${activeVisitor.msg_count}`)}</div>
                     <div className="stat-action-sub" style={{ color: 'var(--accent)' }}>
-                      查看 / 回复 →
+                      {L('查看 / 回复 →', 'Reply →')}
                     </div>
                   </button>
 
@@ -2113,11 +2246,11 @@ export default function VisitorsTab({
                   >
                     <div className="stat-action-top">
                       <ImageIcon size={15} color="var(--accent)" />
-                      <span>图片</span>
+                      <span>{L('图片', 'Photos')}</span>
                     </div>
-                    <div className="stat-action-num">{activeVisitor.photo_count || 0} 张</div>
+                    <div className="stat-action-num">{L(`${activeVisitor.photo_count || 0} 张`, `${activeVisitor.photo_count || 0}`)}</div>
                     <div className="stat-action-sub" style={{ color: 'var(--accent)' }}>
-                      查看全部 →
+                      {L('查看全部 →', 'View →')}
                     </div>
                   </button>
 
@@ -2128,36 +2261,36 @@ export default function VisitorsTab({
                   >
                     <div className="stat-action-top">
                       <Link2 size={15} color="var(--accent)" />
-                      <span>链接</span>
+                      <span>{L('链接', 'Links')}</span>
                     </div>
-                    <div className="stat-action-num">{activeVisitor.link_count || 0} 条</div>
+                    <div className="stat-action-num">{L(`${activeVisitor.link_count || 0} 条`, `${activeVisitor.link_count || 0}`)}</div>
                     <div className="stat-action-sub" style={{ color: 'var(--accent)' }}>
-                      查看全部 →
+                      {L('查看全部 →', 'View →')}
                     </div>
                   </button>
                 </div>
 
                 <div className="card" style={{ fontSize: 13 }}>
                   <div className="list-row">
-                    <span style={{ color: 'var(--text-secondary)' }}>首次私聊</span>
-                    <span>{formatTimeAgo(activeVisitor.first_seen_at)}</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{L('首次私聊', 'First seen')}</span>
+                    <span>{formatTimeAgo(activeVisitor.first_seen_at, lang)}</span>
                   </div>
                   <div className="list-row">
-                    <span style={{ color: 'var(--text-secondary)' }}>最近活跃</span>
-                    <span>{formatTimeAgo(activeVisitor.last_seen_at)}</span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{L('最近活跃', 'Last active')}</span>
+                    <span>{formatTimeAgo(activeVisitor.last_seen_at, lang)}</span>
                   </div>
                   {activeVisitor.source && (
                     <div className="list-row">
-                      <span style={{ color: 'var(--text-secondary)' }}>访客来源</span>
+                      <span style={{ color: 'var(--text-secondary)' }}>{L('访客来源', 'Source')}</span>
                       <span>
-                        {formatSourceLabel(activeVisitor.source)}
-                        {activeVisitor.source_at ? ` · ${formatTimeAgo(activeVisitor.source_at)}` : ''}
+                        {formatSourceLabel(activeVisitor.source, lang)}
+                        {activeVisitor.source_at ? ` · ${formatTimeAgo(activeVisitor.source_at, lang)}` : ''}
                       </span>
                     </div>
                   )}
                   {activeVisitor.last_preview && (
                     <div className="list-row">
-                      <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>最近消息</span>
+                      <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>{L('最近消息', 'Last msg')}</span>
                       <span
                         style={{
                           textAlign: 'right',
@@ -2174,13 +2307,13 @@ export default function VisitorsTab({
 
                 {/* Admin Private Note */}
                 <div className="card">
-                  <label className="field-label">站长私密备注（仅你可见）</label>
+                  <label className="field-label">{L('站长私密备注（仅你可见）', 'Private Note (owner only)')}</label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       className="input"
                       value={noteDraft}
                       onChange={(e) => setNoteDraft(e.target.value)}
-                      placeholder="例如：老朋友 / 商务合作 / 广告营销号"
+                      placeholder={L('例如：老朋友 / 商务合作 / 广告营销号', 'e.g. Friend / Collab / Spammer')}
                     />
                     <button
                       className="btn btn-soft"
@@ -2188,7 +2321,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('note', { note: noteDraft })}
                     >
-                      <Save size={14} /> 保存
+                      <Save size={14} /> {L('保存', 'Save')}
                     </button>
                   </div>
                 </div>
@@ -2202,12 +2335,12 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => setShowClearConfirm(true)}
                     >
-                      <Trash2 size={15} /> 快速清空与 TA 的聊天记录
+                      <Trash2 size={15} /> {L('快速清空与 TA 的聊天记录', 'Clear Chat History')}
                     </button>
                   ) : (
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-                        选择清空范围：
+                        {L('选择清空范围：', 'Choose what to clear:')}
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         <button
@@ -2216,7 +2349,7 @@ export default function VisitorsTab({
                           disabled={actionBusy}
                           onClick={() => handleClearHistory('archive')}
                         >
-                          仅清空面板统计与图片/链接归档
+                          {L('仅清空面板统计与图片/链接归档', 'Clear panel archive, photos & links only')}
                         </button>
                         <button
                           type="button"
@@ -2224,7 +2357,7 @@ export default function VisitorsTab({
                           disabled={actionBusy}
                           onClick={() => handleClearHistory('full')}
                         >
-                          彻底清空（删除管理群话题 + 撤回48h内私聊）
+                          {L('彻底清空（删除管理群话题 + 撤回48h内私聊）', 'Full wipe (delete forum topic + recall <48h DMs)')}
                         </button>
                         <button
                           type="button"
@@ -2232,7 +2365,7 @@ export default function VisitorsTab({
                           disabled={actionBusy}
                           onClick={() => setShowClearConfirm(false)}
                         >
-                          取消
+                          {L('取消', 'Cancel')}
                         </button>
                       </div>
                     </div>
@@ -2247,7 +2380,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('unban')}
                     >
-                      <CheckCircle2 size={16} /> 解除拉黑
+                      <CheckCircle2 size={16} /> {L('解除拉黑', 'Unban')}
                     </button>
                   ) : (
                     <button
@@ -2255,7 +2388,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('ban')}
                     >
-                      <Ban size={16} /> 一键拉黑
+                      <Ban size={16} /> {L('一键拉黑', 'Ban')}
                     </button>
                   )}
 
@@ -2265,7 +2398,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('reset')}
                     >
-                      <RotateCcw size={16} /> 重置验证
+                      <RotateCcw size={16} /> {L('重置验证', 'Reset Verify')}
                     </button>
                   ) : (
                     <button
@@ -2273,7 +2406,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('trust')}
                     >
-                      <Star size={16} /> 永久信任
+                      <Star size={16} /> {L('永久信任', 'Trust')}
                     </button>
                   )}
 
@@ -2284,7 +2417,7 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('open', { notifyUser: true })}
                     >
-                      <Unlock size={16} /> 恢复对话并通知对方
+                      <Unlock size={16} /> {L('恢复对话并通知对方', 'Reopen & Notify Visitor')}
                     </button>
                   ) : (
                     <button
@@ -2293,14 +2426,232 @@ export default function VisitorsTab({
                       disabled={actionBusy}
                       onClick={() => runAction('close', { notifyUser: true })}
                     >
-                      <Lock size={16} /> 结束本次对话并通知对方
+                      <Lock size={16} /> {L('结束本次对话并通知对方', 'Close Chat & Notify Visitor')}
                     </button>
                   )}
                 </div>
               </>
             )}
+    </>
+  ) : null;
+
+  const activeMeta = activeVisitor ? STATUS_META[activeVisitor.status] || STATUS_META.pending : null;
+
+  return (
+    <>
+      {isWide ? (
+        <div className="visitors-split">
+          <div className="visitors-master">
+            {masterHeader}
+            <div className="visitors-master-scroll">{masterList}</div>
           </div>
+
+          <section className="visitors-detail" aria-label={L('访客详情与对话', 'Visitor details & chat')}>
+            {activeVisitor ? (
+              <>
+                <div className="visitors-detail-head">
+                  <div className="visitors-detail-top">
+                    <div className="visitors-detail-identity">
+                      <Avatar userId={activeVisitor.userId} name={activeVisitor.displayName} size="sm" />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <span className="visitors-detail-name">{activeVisitor.displayName}</span>
+                          <span
+                            className={`pill ${activeMeta.tone}`}
+                            style={{ padding: '1px 7px', fontSize: 10.5, flexShrink: 0 }}
+                          >
+                            {statusLabel(activeVisitor.status)}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {activeVisitor.username ? `@${activeVisitor.username}` : `UID ${activeVisitor.userId}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      {drawerView === 'chat' && d1Bound && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={L('搜索与 TA 的聊天记录', 'Search chat history with this visitor')}
+                          onClick={() => {
+                            const targetUid = String(activeVisitor.userId);
+                            const targetName = activeVisitor.displayName;
+                            setSearchMode('messages');
+                            setMsgUidFilter(targetUid);
+                            setMsgUidLabel(targetName);
+                            setTimeout(() => msgSearchInputRef.current?.focus(), 60);
+                          }}
+                        >
+                          <Search size={14} />
+                        </button>
+                      )}
+                      {drawerView === 'chat' && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={L('刷新对话', 'Refresh chat')}
+                          onClick={() => loadVisitorHistory(activeVisitor.userId)}
+                        >
+                          <RefreshCw size={14} className={historyLoading ? 'spin' : ''} />
+                        </button>
+                      )}
+                      <button type="button" className="icon-btn" title={L('关闭当前访客', 'Close')} onClick={closeDetail}>
+                        <X size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="visitors-detail-tabs" role="tablist" aria-label={L('访客详情视图', 'Visitor detail tabs')}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerView === 'profile'}
+                      className={`visitors-detail-tab ${drawerView === 'profile' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (drawerView === 'profile') return;
+                        haptic('light');
+                        setDrawerView('profile');
+                      }}
+                    >
+                      {L('资料', 'Profile')}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerView === 'chat'}
+                      className={`visitors-detail-tab ${drawerView === 'chat' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (drawerView === 'chat') return;
+                        openHistorySubView('chat');
+                      }}
+                    >
+                      <MessageSquare size={12} /> {L('聊过', 'Chat')} {activeVisitor.msg_count || 0}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerView === 'photos'}
+                      className={`visitors-detail-tab ${drawerView === 'photos' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (drawerView === 'photos') return;
+                        openHistorySubView('photos');
+                      }}
+                    >
+                      <ImageIcon size={12} /> {L('图片', 'Photos')} {activeVisitor.photo_count || 0}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerView === 'links'}
+                      className={`visitors-detail-tab ${drawerView === 'links' ? 'active' : ''}`}
+                      onClick={() => {
+                        if (drawerView === 'links') return;
+                        openHistorySubView('links');
+                      }}
+                    >
+                      <Link2 size={12} /> {L('链接', 'Links')} {activeVisitor.link_count || 0}
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`visitors-detail-body ${drawerView === 'chat' ? 'is-chat' : ''}`}>
+                  {detailBody}
+                </div>
+              </>
+            ) : (
+              <div className="visitors-detail-empty">
+                <div style={{ fontSize: 32 }}>💬</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>
+                  {L('选择一位访客查看资料或直接回复', 'Select a visitor to view profile or reply')}
+                </div>
+                <div style={{ fontSize: 12.5, lineHeight: 1.6, maxWidth: 280 }}>
+                  {L(
+                    '点击左侧列表中的访客即可在右侧展开资料卡、图片链接归档与实时聊天窗口。',
+                    'Click any visitor on the left to inspect their profile, archived media/links, and live chat.'
+                  )}
+                </div>
+                {visitors.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    style={{ marginTop: 4 }}
+                    onClick={() => openDetail(visitors[0])}
+                  >
+                    {L(`打开最近访客（${visitors[0].displayName}）`, `Open latest (${visitors[0].displayName})`)}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
         </div>
+      ) : (
+        <>
+          {masterHeader}
+          {masterList}
+
+          {/* Mobile / Narrow-Screen Bottom Sheet */}
+          {activeVisitor && (
+            <div className="sheet-backdrop" onClick={closeDetail}>
+              <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+                <div className="sheet-handle" />
+
+                <div className="sheet-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {drawerView !== 'profile' && (
+                      <button className="icon-btn" onClick={() => setDrawerView('profile')}>
+                        <ArrowLeft size={16} />
+                      </button>
+                    )}
+                    <div className="sheet-title">
+                      {drawerView === 'chat'
+                        ? L(`与 ${activeVisitor.displayName} 对话`, `Chat with ${activeVisitor.displayName}`)
+                        : drawerView === 'photos'
+                          ? L(`往来图片 (${historyData.photos.length})`, `Photos (${historyData.photos.length})`)
+                          : drawerView === 'links'
+                            ? L(`往来链接 (${historyData.links.length})`, `Links (${historyData.links.length})`)
+                            : L('访客资料与聊天记录', 'Visitor Profile & Chat')}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {drawerView === 'chat' && d1Bound && (
+                      <button
+                        className="icon-btn"
+                        title={L('搜索与 TA 的聊天记录', 'Search chat history')}
+                        onClick={() => {
+                          const targetUid = String(activeVisitor.userId);
+                          const targetName = activeVisitor.displayName;
+                          closeDetail();
+                          setSearchMode('messages');
+                          setMsgUidFilter(targetUid);
+                          setMsgUidLabel(targetName);
+                          setTimeout(() => msgSearchInputRef.current?.focus(), 60);
+                        }}
+                      >
+                        <Search size={14} />
+                      </button>
+                    )}
+                    {drawerView === 'chat' && (
+                      <button
+                        className="icon-btn"
+                        title={L('刷新对话', 'Refresh chat')}
+                        onClick={() => loadVisitorHistory(activeVisitor.userId)}
+                      >
+                        <RefreshCw size={14} className={historyLoading ? 'spin' : ''} />
+                      </button>
+                    )}
+                    <button className="icon-btn" onClick={closeDetail}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+
+                {detailBody}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Fullscreen Photo Lightbox */}
@@ -2313,9 +2664,9 @@ export default function VisitorsTab({
             <img src={lightboxPhoto.url} alt={lightboxPhoto.caption || 'photo'} />
             <div className="lightbox-meta">
               <span className="pill rose" style={{ padding: '2px 8px', fontSize: 11 }}>
-                {lightboxPhoto.sender === 'admin' ? '我发出的' : '对方发来'}
+                {lightboxPhoto.sender === 'admin' ? L('我发出的', 'Sent') : L('对方发来', 'Received')}
               </span>
-              <span>{formatTimeAgo(lightboxPhoto.at)}</span>
+              <span>{formatTimeAgo(lightboxPhoto.at, lang)}</span>
               {lightboxPhoto.caption && <div style={{ width: '100%', marginTop: 4 }}>{lightboxPhoto.caption}</div>}
             </div>
           </div>

@@ -21,6 +21,13 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { BRAND_SIGNATURE } from '../lib/brand.js';
+import { useI18n } from '../lib/i18n.jsx';
+import {
+  LANGUAGE_OPTIONS,
+  getLanguageOptionMeta,
+  localizeDefaultField,
+  normalizeLanguage,
+} from '../lib/language.js';
 import {
   BLOCKED_KEYWORD_MAX_LENGTH,
   KEYWORD_PRESET_GROUPS,
@@ -38,6 +45,17 @@ import {
   normalizeDockStyle,
   normalizeThemePreset,
 } from '../lib/themes.js';
+import {
+  PET_SPECIES_OPTIONS,
+  PET_TAB_OPTIONS,
+  getPetSpeciesMeta,
+  isPetCompanionEnabled,
+  isTurntableWidgetEnabled,
+  normalizePetGreeting,
+  normalizePetSpecies,
+  normalizePetTabs,
+  normalizePetWidget,
+} from '../lib/pets.js';
 import {
   STATUS_STICKERS,
   STATUS_TONE_OPTIONS,
@@ -85,34 +103,50 @@ const PROBE_PROVIDER_OPTIONS = [
   {
     id: 'komari',
     label: 'Komari 探针',
+    labelEn: 'Komari Probe',
     urlLabel: 'Komari 探针地址（自动兼容 v2 /api/rpc2 与 v1 /api/nodes）',
+    urlLabelEn: 'Komari URL (auto-supports v2 /api/rpc2 & v1 /api/nodes)',
     urlPlaceholder: 'https://status.example.com',
     tokenLabel: 'API Token / Cookie（公开 Komari 留空即可）',
+    tokenLabelEn: 'API Token / Cookie (leave blank for public Komari)',
     tokenPlaceholder: '公开探针无需填写；私有站点可填 Bearer Token 或 session_token=...',
+    tokenPlaceholderEn: 'Optional for public probe; Bearer Token or session_token=... for private',
   },
   {
     id: 'nezha',
     label: '哪吒探针 (Nezha v1 / v0)',
+    labelEn: 'Nezha Monitor (v1 / v0)',
     urlLabel: '哪吒面板地址（自动兼容 v1 公开 WS、v1 REST 与 v0 API）',
+    urlLabelEn: 'Nezha URL (auto-supports v1 public WS, v1 REST & v0 API)',
     urlPlaceholder: 'https://nezha.example.com',
     tokenLabel: 'API Token / Cookie（公开 v1 留空即可；私有或 v0 填 Token）',
+    tokenLabelEn: 'API Token / Cookie (blank for public v1; token for private/v0)',
     tokenPlaceholder: '公开哪吒 v1 无需填写；私有 v1/v0 可填 API Token',
+    tokenPlaceholderEn: 'Optional for public v1; API Token for private v1/v0',
   },
   {
     id: 'nodeget',
     label: 'NodeGet (NodeSeek 官方探针)',
+    labelEn: 'NodeGet (NodeSeek Official)',
     urlLabel: 'NodeGet 后端 WebSocket 地址（支持 wss:// 或 https://）',
+    urlLabelEn: 'NodeGet backend WebSocket URL (wss:// or https://)',
     urlPlaceholder: 'wss://nodeget-backend.example.com',
     tokenLabel: 'NodeGet 访问 Token（与 StatusShow 配置中的 token 一致）',
+    tokenLabelEn: 'NodeGet Access Token (from site_tokens)',
     tokenPlaceholder: '填入 NodeGet site_tokens 中的只读 Token',
+    tokenPlaceholderEn: 'Read-only token from NodeGet site_tokens',
   },
   {
     id: 'json',
     label: '其他探针：极简 / CF / ServerStatus 等（通用 JSON）',
+    labelEn: 'Other Probes: ServerStatus / CF / Generic JSON',
     urlLabel: '探针 JSON 接口完整地址（返回节点列表的 URL）',
+    urlLabelEn: 'Full Probe JSON API URL (returning node list)',
     urlPlaceholder: 'https://probe.example.com/api/stats.json',
     tokenLabel: 'API Token / Cookie（公开接口留空即可）',
+    tokenLabelEn: 'API Token / Cookie (leave blank if public)',
     tokenPlaceholder: '公开接口无需填写；私有接口可填 Token 或 Cookie',
+    tokenPlaceholderEn: 'Optional for public endpoints; Token or Cookie for private',
   },
 ];
 
@@ -128,6 +162,7 @@ export default function SettingsDrawer({
   onSaved,
   onToast,
 }) {
+  const { lang, isEn, L, localOverride } = useI18n();
   const [section, setSection] = useState(initialSection === 'storage' ? 'update' : initialSection);
   const [draft, setDraft] = useState(() => structuredClone(adminConfig));
   const [probationDomainsText, setProbationDomainsText] = useState(() =>
@@ -172,7 +207,11 @@ export default function SettingsDrawer({
       const res = await apiRequest(`/api/admin/update/check${force ? '?force=1' : ''}`);
       setUpdateInfo(res);
       if (force) {
-        onToast(res.hasUpdate ? `🎉 发现新版本 v${res.latestVersion}` : `✅ 已是最新版本 v${res.currentVersion}`);
+        onToast(
+          res.hasUpdate
+            ? L(`🎉 发现新版本 v${res.latestVersion}`, `🎉 New version v${res.latestVersion} available`)
+            : L(`✅ 已是最新版本 v${res.currentVersion}`, `✅ Up to date (v${res.currentVersion})`)
+        );
       }
     } catch (err) {
       if (force) onToast(err.message);
@@ -190,8 +229,12 @@ export default function SettingsDrawer({
         method: 'POST',
         body: draft.updater || {},
       });
-      setSyncResult({ ok: true, text: res.message || '🎉 已同步上游代码！' });
-      onToast(res.alreadyLatest ? '✅ 仓库已是最新代码' : '🚀 已同步上游，CF 正在自动构建');
+      setSyncResult({ ok: true, text: res.message || L('🎉 已同步上游代码！', '🎉 Fork synced with upstream!') });
+      onToast(
+        res.alreadyLatest
+          ? L('✅ 仓库已是最新代码', '✅ Fork is already up to date')
+          : L('🚀 已同步上游，CF 正在自动构建', '🚀 Synced — Cloudflare is rebuilding')
+      );
     } catch (err) {
       setSyncResult({ ok: false, text: err.message });
     } finally {
@@ -286,19 +329,45 @@ export default function SettingsDrawer({
           loaded: true,
         });
         if (finished || Number(res.batchMigrated || 0) === 0) {
+          const allDone = finished || done >= total;
           setMigrationFeedback({
-            ok: true,
-            text: `✅ 已完成全部 ${done} / ${total} 位访客聊天记录迁移（KV 旧数据已原样保留作为备份）`,
+            ok: allDone,
+            text: allDone
+              ? L(
+                  `✅ 已完成全部 ${done} / ${total} 位访客聊天记录迁移（KV 旧数据已原样保留作为备份）`,
+                  `✅ Migrated all ${done} / ${total} visitor histories to D1 (legacy KV kept as backup)`
+                )
+              : L(
+                  `⚠️ 已迁移 ${done} / ${total} 位访客，其余记录暂时跳过或未完成，可稍后再次点击重试`,
+                  `⚠️ Migrated ${done} / ${total} visitors; remaining records skipped — click to retry later`
+                ),
           });
-          onToast('🎉 访客聊天记录已全部迁移至 D1');
+          onToast(
+            allDone
+              ? L('🎉 访客聊天记录已全部迁移至 D1', '🎉 All visitor histories migrated to D1')
+              : L('⚠️ 部分访客记录暂未完成迁移，可稍后重试', '⚠️ Some visitor records were not migrated; try again later')
+          );
           break;
         }
+      }
+      if (mountedRef.current && safetyGuard >= 2000) {
+        setMigrationFeedback({
+          ok: false,
+          text: L(
+            '⚠️ 本轮已达到单次批次上限，请再次点击「一键迁移」继续迁移剩余访客记录',
+            '⚠️ Reached batch limit for this run — click Migrate again to continue'
+          ),
+        });
+        onToast(L('单轮批次已达上限，请再次点击继续迁移', 'Batch limit reached — click again to continue'));
       }
     } catch (err) {
       if (mountedRef.current) {
         setMigrationFeedback({
           ok: false,
-          text: `${err.message}（已完成批次不会丢失或重复，可随时点击重试）`,
+          text: L(
+            `${err.message}（已完成批次不会丢失或重复，可随时点击重试）`,
+            `${err.message} (Completed batches are safe; click to retry anytime)`
+          ),
         });
         onToast(err.message);
       }
@@ -348,16 +417,16 @@ export default function SettingsDrawer({
       .map((s) => s.trim())
       .filter(Boolean);
     if (tokens.length === 0) {
-      onToast('请至少填写一个触发关键词');
+      onToast(L('请至少填写一个触发关键词', 'Enter at least one trigger keyword'));
       return;
     }
     if (!reply) {
-      onToast('请填写自动回复内容');
+      onToast(L('请填写自动回复内容', 'Enter the auto-reply message'));
       return;
     }
     const current = Array.isArray(draft.pmBot?.keywordReplies) ? draft.pmBot.keywordReplies : [];
     if (!editingKeywordId && current.length >= 50) {
-      onToast('最多可添加 50 条关键词回复规则');
+      onToast(L('最多可添加 50 条关键词回复规则', 'Maximum of 50 keyword rules reached'));
       return;
     }
     const nextRule = {
@@ -376,7 +445,11 @@ export default function SettingsDrawer({
     updateField('pmBot', 'keywordReplies', nextList);
     resetKeywordForm();
     setShowKeywordAdder(false);
-    onToast(editingKeywordId ? '已更新规则，别忘了点底部「保存全部设置」' : '已添加关键词规则，点底部「保存全部设置」生效');
+    onToast(
+      editingKeywordId
+        ? L('已更新规则，别忘了点底部「保存全部设置」', 'Rule updated — tap "Save All Settings" below')
+        : L('已添加关键词规则，点底部「保存全部设置」生效', 'Rule added — tap "Save All Settings" below')
+    );
   };
 
   const handleEditKeywordRule = (rule) => {
@@ -390,7 +463,7 @@ export default function SettingsDrawer({
 
   const handleFetchQuizPack = async () => {
     if (!quizPackInput.trim()) {
-      onToast('请粘贴 t.me/addstickers/... 贴纸包链接');
+      onToast(L('请粘贴 t.me/addstickers/... 贴纸包链接', 'Paste a t.me/addstickers/... pack link'));
       return;
     }
     try {
@@ -400,7 +473,12 @@ export default function SettingsDrawer({
         body: { input: quizPackInput.trim() },
       });
       setQuizLoadedPack(res);
-      onToast(`已加载「${res.title}」（共 ${res.stickers?.length || 0} 张贴纸）`);
+      onToast(
+        L(
+          `已加载「${res.title}」（共 ${res.stickers?.length || 0} 张贴纸）`,
+          `Loaded "${res.title}" (${res.stickers?.length || 0} stickers)`
+        )
+      );
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -410,7 +488,7 @@ export default function SettingsDrawer({
 
   const handleAddStickerQuiz = () => {
     if (!quizSelectedSticker?.fileId) {
-      onToast('请先从贴纸包或收藏中点选一张贴纸');
+      onToast(L('请先从贴纸包或收藏中点选一张贴纸', 'Select a sticker from the pack first'));
       return;
     }
     const q = quizQuestion.trim();
@@ -421,7 +499,7 @@ export default function SettingsDrawer({
       .filter((s) => s && s !== a)
       .slice(0, 3);
     if (!q || !a || wrong.length === 0) {
-      onToast('请填写题目、正确答案和至少 1 个干扰项');
+      onToast(L('请填写题目、正确答案和至少 1 个干扰项', 'Enter a question, correct answer, and at least 1 distractor'));
       return;
     }
     const nextList = [
@@ -440,7 +518,7 @@ export default function SettingsDrawer({
     setQuizAnswer('');
     setQuizWrongText('');
     setShowQuizAdder(false);
-    onToast('🎉 已加入题库！记得点击底部「保存全部设置」');
+    onToast(L('🎉 已加入题库！记得点击底部「保存全部设置」', '🎉 Added to quiz pool — tap "Save All Settings" below'));
   };
 
   const updateField = (group, key, value) => {
@@ -535,7 +613,11 @@ export default function SettingsDrawer({
     try {
       setSendingAlertTest(true);
       const res = await apiRequest('/api/admin/probe/alert-test', { method: 'POST' });
-      onToast(res.ok ? `✅ 已发送到 ${res.targetLabel || '通知渠道'}` : res.error || '发送失败');
+      onToast(
+        res.ok
+          ? L(`✅ 已发送到 ${res.targetLabel || '通知渠道'}`, `✅ Sent to ${res.targetLabel || 'notification channel'}`)
+          : res.error || L('发送失败', 'Failed to send')
+      );
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -583,17 +665,20 @@ export default function SettingsDrawer({
     updateEmblem({
       type: 'tg_sticker',
       fileId: sticker.fileId,
+      thumbFileId: sticker.thumbFileId || '',
       format: sticker.format || 'webp',
       emoji: sticker.emoji || '',
       setName: sticker.setName || '',
+      previewUrl: sticker.previewUrl || '',
+      fullPreviewUrl: sticker.fullPreviewUrl || '',
       savedStickers: mergedSaved,
     });
-    onToast('✨ 已选中该徽章，点底部「保存全部设置」生效');
+    onToast(L('✨ 已选中该徽章，点底部「保存全部设置」生效', '✨ Emblem selected — tap "Save All Settings" below'));
   };
 
   const handleFetchStickerPack = async () => {
     if (!packInput.trim()) {
-      onToast('请粘贴 t.me/addstickers/... 或 t.me/addemoji/... 链接');
+      onToast(L('请粘贴 t.me/addstickers/... 或 t.me/addemoji/... 链接', 'Paste a t.me/addstickers/... or t.me/addemoji/... link'));
       return;
     }
     try {
@@ -603,7 +688,12 @@ export default function SettingsDrawer({
         body: { input: packInput.trim() },
       });
       setLoadedPack(res);
-      onToast(`已加载「${res.title}」（共 ${res.stickers?.length || 0} 枚）`);
+      onToast(
+        L(
+          `已加载「${res.title}」（共 ${res.stickers?.length || 0} 枚）`,
+          `Loaded "${res.title}" (${res.stickers?.length || 0} items)`
+        )
+      );
     } catch (err) {
       onToast(err.message);
     } finally {
@@ -618,10 +708,13 @@ export default function SettingsDrawer({
         ...(prev.sites || []),
         {
           id: `site-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          name: visibility === 'private' ? '常用私密站点' : '新公开小站',
+          name:
+            visibility === 'private'
+              ? L('常用私密站点', 'Private Bookmark')
+              : L('新公开小站', 'New Public Site'),
           url: 'https://',
           description: '',
-          category: visibility === 'private' ? '常用' : '工具',
+          category: visibility === 'private' ? L('常用', 'General') : L('工具', 'Tools'),
           icon: visibility === 'private' ? '🔐' : '✨',
           badge: '',
           visibility,
@@ -662,7 +755,7 @@ export default function SettingsDrawer({
         ...prev.profile,
         socials: [
           ...(prev.profile.socials || []),
-          { id: `soc-${Date.now()}`, label: '新链接', value: '', url: 'https://', icon: 'link' },
+          { id: `soc-${Date.now()}`, label: L('新链接', 'New Link'), value: '', url: 'https://', icon: 'link' },
         ],
       },
     }));
@@ -744,11 +837,17 @@ export default function SettingsDrawer({
         body: draft.probe,
       });
       const latencyHint = res.latencyUnsupported
-        ? '；当前 Komari 版本不支持批量延迟统计，升级 Komari 后可显示延迟'
+        ? L(
+            '；当前 Komari 版本不支持批量延迟统计，升级 Komari 后可显示延迟',
+            '; this Komari version does not support batch latency metrics — upgrade Komari to display ping stats'
+          )
         : '';
       setProbeTestResult({
         ok: true,
-        text: `连接成功 (${res.protocol})！读取到 ${res.summary?.total || 0} 台节点（在线 ${res.summary?.online || 0} 台）${latencyHint}`,
+        text: L(
+          `连接成功 (${res.protocol})！读取到 ${res.summary?.total || 0} 台节点（在线 ${res.summary?.online || 0} 台）${latencyHint}`,
+          `Connected (${res.protocol})! Found ${res.summary?.total || 0} node(s) (${res.summary?.online || 0} online)${latencyHint}`
+        ),
       });
       if (Array.isArray(res.nodes) && !res.demo) {
         setAlertNodes(res.nodes);
@@ -780,7 +879,7 @@ export default function SettingsDrawer({
         method: 'PUT',
         body: payload,
       });
-      onToast('✅ 面板配置已实时生效');
+      onToast(L('✅ 面板配置已实时生效', '✅ Settings saved & applied'));
       onSaved(res);
       onClose();
     } catch (err) {
@@ -794,7 +893,10 @@ export default function SettingsDrawer({
   const isDirty = JSON.stringify(draft) !== JSON.stringify(adminConfig);
 
   const handleRequestClose = async () => {
-    if (isDirty && !(await confirmDialog('还有未保存的设置修改，确定直接关闭吗？'))) {
+    if (
+      isDirty &&
+      !(await confirmDialog(L('还有未保存的设置修改，确定直接关闭吗？', 'You have unsaved changes. Discard and close?')))
+    ) {
       return;
     }
     onClose();
@@ -804,22 +906,24 @@ export default function SettingsDrawer({
     <div className="sheet-backdrop" onClick={handleRequestClose}>
       <div className="sheet-panel settings-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="settings-sheet-head">
-          <div className="sheet-handle" />
-          <div className="sheet-header">
-            <div className="sheet-title">面板可视化设置</div>
-            <button className="icon-btn" onClick={handleRequestClose}>
-              <X size={16} />
-            </button>
+          <div className="settings-sheet-top">
+            <div className="sheet-handle" />
+            <div className="sheet-header">
+              <div className="sheet-title">{L('面板可视化设置', 'Panel Settings')}</div>
+              <button className="icon-btn" onClick={handleRequestClose}>
+                <X size={16} />
+              </button>
+            </div>
           </div>
 
-          <div className="chip-row" style={{ marginBottom: 0 }}>
+          <div className="chip-row settings-sheet-nav" style={{ marginBottom: 0 }}>
             {[
-              { id: 'profile', label: '名片与徽章' },
-              { id: 'sites', label: '个人小站' },
-              { id: 'probe', label: '节点探针' },
-              { id: 'modes', label: '防骚扰验证' },
-              { id: 'welcome', label: '欢迎与回复' },
-              { id: 'update', label: '版本更新', badge: Boolean(updateInfo?.hasUpdate) },
+              { id: 'profile', label: L('名片与外观', 'Card & UI') },
+              { id: 'sites', label: L('个人小站', 'Sites') },
+              { id: 'probe', label: L('节点探针', 'Probe') },
+              { id: 'modes', label: L('防骚扰验证', 'Anti-Spam') },
+              { id: 'welcome', label: L('欢迎与回复', 'Welcome') },
+              { id: 'update', label: L('版本更新', 'Updates'), badge: Boolean(updateInfo?.hasUpdate) },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -837,7 +941,7 @@ export default function SettingsDrawer({
                 {tab.label}
                 {tab.badge && (
                   <span
-                    aria-label="有新版本"
+                    aria-label={L('有新版本', 'Update available')}
                     style={{
                       width: 7,
                       height: 7,
@@ -855,56 +959,128 @@ export default function SettingsDrawer({
         <div className="settings-sheet-body" ref={settingsBodyRef}>
         {/* Section 1: Profile & Ticket Emblem (TG Stickers / Custom Emojis!) */}
         {section === 'profile' && (() => {
+          const languagePref = normalizeLanguage(draft.ui?.language);
+          const languageMeta = getLanguageOptionMeta(languagePref);
           const themePreset = normalizeThemePreset(draft.ui?.themePreset);
           const dockStyle = normalizeDockStyle(draft.ui?.dockStyle);
+          const petSpecies = normalizePetSpecies(draft.ui?.petSpecies);
+          const petWidget = normalizePetWidget(draft.ui?.petWidget);
+          const petTabs = normalizePetTabs(draft.ui?.petTabs);
+          const petGreeting = String(draft.ui?.petGreeting || '');
           const themeMeta = getThemePresetMeta(themePreset);
           const dockMeta = getDockStyleMeta(dockStyle);
-          const updateAppearance = (patch) => {
-            haptic('light');
+          const petMeta = getPetSpeciesMeta(petSpecies);
+          const turntableOn = isTurntableWidgetEnabled(petWidget);
+          const petOn = isPetCompanionEnabled(petWidget, petSpecies);
+          const widgetSummary = [
+            turntableOn ? L('留声机', 'Vinyl') : '',
+            petOn ? (isEn ? petMeta.nameEn || petMeta.name : petMeta.name) : '',
+          ]
+            .filter(Boolean)
+            .join(' + ') || L('极简纯名片', 'Minimal Card');
+          const updateAppearance = (patch, { silent = false } = {}) => {
+            if (!silent) haptic('light');
+            const nextLanguage = normalizeLanguage(patch.language ?? languagePref);
             const nextThemePreset = normalizeThemePreset(patch.themePreset ?? themePreset);
             const nextDockStyle = normalizeDockStyle(patch.dockStyle ?? dockStyle);
+            const nextPetSpecies = normalizePetSpecies(patch.petSpecies ?? petSpecies);
+            const nextPetWidget = normalizePetWidget(patch.petWidget ?? petWidget);
+            const nextPetTabs = normalizePetTabs(patch.petTabs ?? petTabs);
+            const nextPetGreeting =
+              patch.petGreeting !== undefined ? String(patch.petGreeting).slice(0, 48) : petGreeting;
             setDraft((prev) => ({
               ...prev,
               ui: {
                 ...(prev.ui || {}),
+                language: nextLanguage,
                 themePreset: nextThemePreset,
                 dockStyle: nextDockStyle,
+                petSpecies: nextPetSpecies,
+                petWidget: nextPetWidget,
+                petTabs: nextPetTabs,
+                petGreeting: nextPetGreeting,
               },
             }));
-            onPreviewAppearance?.({ themePreset: nextThemePreset, dockStyle: nextDockStyle });
+            onPreviewAppearance?.({
+              ...(patch.language !== undefined ? { language: nextLanguage } : {}),
+              themePreset: nextThemePreset,
+              dockStyle: nextDockStyle,
+              petSpecies: nextPetSpecies,
+              petWidget: nextPetWidget,
+              petTabs: nextPetTabs,
+              petGreeting: normalizePetGreeting(nextPetGreeting),
+            });
+          };
+          const setTurntableEnabled = (nextOn) => {
+            const nextWidget = nextOn
+              ? petOn
+                ? 'auto'
+                : 'player'
+              : petOn
+                ? 'pet'
+                : 'off';
+            updateAppearance({ petWidget: nextWidget });
+          };
+          const selectPetSpecies = (nextSpecies) => {
+            const clean = normalizePetSpecies(nextSpecies);
+            const nextWidget =
+              clean === 'off'
+                ? turntableOn
+                  ? 'player'
+                  : 'off'
+                : turntableOn
+                  ? 'auto'
+                  : 'pet';
+            updateAppearance({ petSpecies: clean, petWidget: nextWidget });
+          };
+          const togglePetTab = (tabId) => {
+            const exists = petTabs.includes(tabId);
+            const next = exists ? petTabs.filter((id) => id !== tabId) : [...petTabs, tabId];
+            updateAppearance({ petTabs: next });
           };
           const emblemModeLabel =
-            emblem.type === 'tg_sticker' ? 'TG 贴纸' : emblem.type === 'url' ? '图片链接' : '内置玫瑰';
+            emblem.type === 'tg_sticker'
+              ? L('TG 贴纸', 'TG Sticker')
+              : emblem.type === 'url'
+                ? L('图片链接', 'Image URL')
+                : L('内置玫瑰', 'Built-in Rose');
           const musicDraft = draft.music || { enabled: true, title: '最近在听', tracks: [] };
           const musicTrackList = Array.isArray(musicDraft.tracks) ? musicDraft.tracks : [];
           const musicBadgeLabel =
             musicDraft.enabled === false
-              ? `已隐藏${musicTrackList.length ? ` · ${musicTrackList.length} 首` : ''}`
+              ? L(
+                  `已隐藏${musicTrackList.length ? ` · ${musicTrackList.length} 首` : ''}`,
+                  `Hidden${musicTrackList.length ? ` · ${musicTrackList.length}` : ''}`
+                )
               : musicTrackList.length > 0
-                ? `${musicTrackList.length} 首`
-                : '转发音频即可添加';
+                ? L(`${musicTrackList.length} 首`, `${musicTrackList.length} tracks`)
+                : L('转发音频即可添加', 'Forward audio to add');
           const splashStyle = draft.profile?.splash?.style || 'emblem';
           const splashStyleLabel =
-            splashStyle === 'emoji' ? '表情跳动' : splashStyle === 'skeleton' ? '骨架屏' : '徽章呼吸';
+            splashStyle === 'emoji'
+              ? L('表情跳动', 'Bouncing Emoji')
+              : splashStyle === 'skeleton'
+                ? L('骨架屏', 'Skeleton')
+                : L('徽章呼吸', 'Emblem Glow');
           const enableCheckin = Boolean(draft.community?.enableCheckin);
           const fullOrder = normalizeNavOrderDraft(draft.ui?.navOrder);
           const visibleOrder = fullOrder.filter((id) => id !== 'leaderboard' || enableCheckin);
           const navMeta = {
-            profile: { label: enableCheckin ? '票根' : '名片', note: '' },
-            sites: { label: '小站', note: '' },
+            profile: { label: enableCheckin ? L('票根', 'Ticket') : L('名片', 'Card'), note: '' },
+            sites: { label: L('小站', 'Sites'), note: '' },
             probe: {
-              label: '探针',
+              label: L('探针', 'Probe'),
               note:
                 draft.probe?.visibility === 'private'
-                  ? '仅自己可见'
+                  ? L('仅自己可见', 'Private')
                   : !draft.probe?.url && !draft.probe?.demoMode
-                    ? '未配置'
+                    ? L('未配置', 'Not set')
                     : '',
             },
-            visitors: { label: '访客', note: '仅站长' },
-            leaderboard: { label: '榜单', note: '群签到访客可见' },
+            visitors: { label: L('访客', 'Inbox'), note: L('仅站长', 'Owner') },
+            leaderboard: { label: L('榜单', 'Ranks'), note: L('群签到访客可见', 'Check-in members') },
           };
-          const defaultNavLabel = navMeta[visibleOrder[0]]?.label || '名片';
+          const defaultNavLabel = navMeta[visibleOrder[0]]?.label || L('名片', 'Card');
           const moveNavItem = (idx, delta) => {
             const targetIdx = idx + delta;
             if (targetIdx < 0 || targetIdx >= visibleOrder.length) return;
@@ -921,10 +1097,54 @@ export default function SettingsDrawer({
 
           return (
             <>
+              {/* Interface Language Card (Bilingual zh / en / auto) */}
+              <div className="card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 700 }}>
+                    <Globe size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
+                    <span>{L('面板界面语言 / Language', 'Interface Language / 界面语言')}</span>
+                  </div>
+                  <span className="pill rose" style={{ padding: '2px 8px', fontSize: 10.5 }}>
+                    {isEn ? languageMeta.shortEn : languageMeta.short}
+                  </span>
+                </div>
+                <div className="lang-option-grid">
+                  {LANGUAGE_OPTIONS.map((opt) => {
+                    const selected = languagePref === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`lang-option-card ${selected ? 'selected' : ''}`}
+                        aria-pressed={selected}
+                        onClick={() => updateAppearance({ language: opt.id })}
+                      >
+                        <span className="lang-option-head">
+                          <span className="lang-option-title">{isEn ? opt.labelEn : opt.label}</span>
+                          {selected && <Check size={13} color="var(--accent)" strokeWidth={2.5} />}
+                        </span>
+                        <span className="lang-option-desc">{isEn ? opt.descEn : opt.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="hint-note" style={{ marginTop: 8 }}>
+                  {localOverride
+                    ? L(
+                        '你当前已用顶部快捷按钮临时切换过语言；点选上方选项可实时预览，保存后将作为全站默认语言并清除本地临时覆盖。',
+                        'You have an active local top-bar language toggle. Tap an option above to preview live; saving updates the default language and clears your local override.'
+                      )
+                    : L(
+                        '决定访客首次打开面板时的默认语言；访客仍可随时点顶栏 EN / 中 按钮本地切换。',
+                        'Sets the default language for visitors. Anyone can still switch locally anytime via the top-bar EN / 中 button.'
+                      )}
+                </div>
+              </div>
+
               {/* Core Profile Card (always expanded — most frequently edited) */}
               <div className="card">
                 <div className="field">
-                  <label className="field-label">显示昵称（顶栏标题）</label>
+                  <label className="field-label">{L('显示昵称（顶栏标题）', 'Display Name (Top Bar Title)')}</label>
                   <input
                     className="input"
                     value={draft.profile.displayName}
@@ -932,7 +1152,9 @@ export default function SettingsDrawer({
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">Bot / 个人账号标识（名片主标题，留空则显示昵称）</label>
+                  <label className="field-label">
+                    {L('Bot / 个人账号标识（名片主标题，留空则显示昵称）', 'Bot / Handle (Card Headline; falls back to display name)')}
+                  </label>
                   <input
                     className="input"
                     value={draft.profile.handle}
@@ -940,13 +1162,15 @@ export default function SettingsDrawer({
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">当前状态文案（点名片页状态胶囊也可一键切场景）</label>
+                  <label className="field-label">
+                    {L('当前状态文案（点名片页状态胶囊也可一键切场景）', 'Status Text (also 1-tap switchable from the card pill)')}
+                  </label>
                   <input
                     className="input"
                     maxLength={48}
                     value={draft.profile.statusText}
                     onChange={(e) => updateField('profile', 'statusText', e.target.value)}
-                    placeholder="例如：在线营业中 / 写代码中 / 度假中"
+                    placeholder={L('例如：在线营业中 / 写代码中 / 度假中', 'e.g. Online & Available / Coding / On Vacation')}
                   />
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
                     {STATUS_TONE_OPTIONS.map((opt) => {
@@ -963,7 +1187,7 @@ export default function SettingsDrawer({
                           }}
                         >
                           <span className="dot" />
-                          {opt.label}
+                          {isEn ? opt.labelEn || opt.label : opt.label}
                         </button>
                       );
                     })}
@@ -978,29 +1202,30 @@ export default function SettingsDrawer({
                       }}
                     >
                       <span className="dot" style={{ color: 'var(--accent)' }} />
-                      <span>圆点</span>
+                      <span>{L('圆点', 'Dot')}</span>
                     </button>
                     {STATUS_STICKERS.map((st) => {
                       const activeSt = normalizeStatusSticker(draft.profile.statusSticker) === st.id;
+                      const stLabel = isEn ? st.labelEn || st.label : st.label;
                       return (
                         <button
                           key={st.id}
                           type="button"
                           className={`status-sticker-opt ${activeSt ? 'selected' : ''}`}
-                          title={st.label}
+                          title={stLabel}
                           onClick={() => {
                             haptic('light');
                             updateField('profile', 'statusSticker', st.id);
                           }}
                         >
-                          <img src={getStatusStickerUrl(st.id)} alt={st.label} className="status-sticker-icon lg" />
+                          <img src={getStatusStickerUrl(st.id)} alt={stLabel} className="status-sticker-icon lg" />
                         </button>
                       );
                     })}
                   </div>
                 </div>
                 <div className="field">
-                  <label className="field-label">个人简介</label>
+                  <label className="field-label">{L('个人简介', 'Bio / Tagline')}</label>
                   <textarea
                     className="textarea"
                     value={draft.profile.tagline}
@@ -1008,20 +1233,30 @@ export default function SettingsDrawer({
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">名片头像来源（站长与访客看到一致，不暴露数字 UID）</label>
+                  <label className="field-label">
+                    {L('名片头像来源（站长与访客看到一致，不暴露数字 UID）', 'Card Avatar Source (consistent for visitors, never leaks UID)')}
+                  </label>
                   <select
                     className="input"
                     value={draft.profile.avatarMode || (draft.profile.avatarUrl ? 'custom' : 'bot')}
                     onChange={(e) => updateField('profile', 'avatarMode', e.target.value)}
                   >
-                    <option value="bot">🤖 自动同步机器人头像（默认推荐，隐藏私人主号）</option>
-                    <option value="owner">👤 自动同步站长本人 TG 头像（服务端隐匿代理）</option>
-                    <option value="custom">🖼️ 自定义头像图片链接</option>
+                    <option value="bot">
+                      {L('🤖 自动同步机器人头像（默认推荐，隐藏私人主号）', '🤖 Sync Bot Avatar (Recommended, hides personal account)')}
+                    </option>
+                    <option value="owner">
+                      {L('👤 自动同步站长本人 TG 头像（服务端隐匿代理）', '👤 Sync Owner Telegram Avatar (Server-proxied)')}
+                    </option>
+                    <option value="custom">
+                      {L('🖼️ 自定义头像图片链接', '🖼️ Custom Avatar Image URL')}
+                    </option>
                   </select>
                 </div>
                 {(draft.profile.avatarMode === 'custom' || (!draft.profile.avatarMode && draft.profile.avatarUrl)) && (
                   <div className="field">
-                    <label className="field-label">自定义头像图片链接（支持 https:// 图床直链）</label>
+                    <label className="field-label">
+                      {L('自定义头像图片链接（支持 https:// 图床直链）', 'Custom Avatar Image URL (https:// direct image link)')}
+                    </label>
                     <input
                       className="input"
                       value={draft.profile.avatarUrl}
@@ -1031,29 +1266,29 @@ export default function SettingsDrawer({
                   </div>
                 )}
                 <div className="field">
-                  <label className="field-label">置顶公告（留空则隐藏）</label>
+                  <label className="field-label">{L('置顶公告（留空则隐藏）', 'Pinned Announcement (leave blank to hide)')}</label>
                   <input
                     className="input"
                     value={draft.profile.notice}
                     onChange={(e) => updateField('profile', 'notice', e.target.value)}
-                    placeholder="可选：向访客展示一条置顶公告"
+                    placeholder={L('可选：向访客展示一条置顶公告', 'Optional: show a pinned notice to visitors')}
                   />
                 </div>
                 <div className="field">
-                  <label className="field-label">个人标签（可选，逗号或空格分隔）</label>
+                  <label className="field-label">{L('个人标签（可选，逗号或空格分隔）', 'Profile Tags (optional, comma or space separated)')}</label>
                   <input
                     className="input"
                     value={draft.profile.tags || ''}
                     onChange={(e) => updateField('profile', 'tags', e.target.value)}
-                    placeholder="例如：VPS 折腾, 自托管, 开源, ACG"
+                    placeholder={L('例如：VPS 折腾, 自托管, 开源, ACG', 'e.g. Homelab, Self-Hosted, Open Source, ACG')}
                   />
                 </div>
 
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <span className="field-label" style={{ margin: 0 }}>社交与联系方式</span>
+                    <span className="field-label" style={{ margin: 0 }}>{L('社交与联系方式', 'Social & Contact Links')}</span>
                     <button className="btn btn-soft btn-sm" onClick={handleAddSocial}>
-                      <Plus size={13} /> 添加
+                      <Plus size={13} /> {L('添加', 'Add')}
                     </button>
                   </div>
                   {(draft.profile.socials || []).map((soc, idx) => (
@@ -1071,7 +1306,7 @@ export default function SettingsDrawer({
                           className="input"
                           style={{ background: 'var(--bg-elevated)' }}
                           value={soc.label}
-                          placeholder="名称"
+                          placeholder={L('名称', 'Label')}
                           onChange={(e) => handleUpdateSocial(idx, 'label', e.target.value)}
                         />
                         <button className="icon-btn" onClick={() => handleRemoveSocial(idx)}>
@@ -1082,14 +1317,14 @@ export default function SettingsDrawer({
                         className="input"
                         style={{ background: 'var(--bg-elevated)', marginBottom: 6 }}
                         value={soc.value}
-                        placeholder="展示文字"
+                        placeholder={L('展示文字', 'Display text')}
                         onChange={(e) => handleUpdateSocial(idx, 'value', e.target.value)}
                       />
                       <input
                         className="input"
                         style={{ background: 'var(--bg-elevated)' }}
                         value={soc.url}
-                        placeholder="跳转 URL（留空则点击复制）"
+                        placeholder={L('跳转 URL（留空则点击复制）', 'Target URL (leave blank to copy on tap)')}
                         onChange={(e) => handleUpdateSocial(idx, 'url', e.target.value)}
                       />
                     </div>
@@ -1107,9 +1342,9 @@ export default function SettingsDrawer({
                 >
                   <span className="update-collapse-title">
                     <Palette size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                    <span>主题配色与底栏风格</span>
+                    <span>{L('主题配色、底栏与小组件', 'Theme, Dock & Widgets')}</span>
                     <span className="update-collapse-badge">
-                      {themeMeta.name} · {dockMeta.name}
+                      {isEn ? themeMeta.nameEn || themeMeta.name : themeMeta.name} · {isEn ? dockMeta.nameEn || dockMeta.name : dockMeta.name} · {widgetSummary}
                     </span>
                   </span>
                   {profilePanels.appearance ? (
@@ -1122,7 +1357,7 @@ export default function SettingsDrawer({
                 {profilePanels.appearance && (
                   <div className="update-fork-body">
                     <div className="field-label" style={{ marginBottom: 8 }}>
-                      面板配色主题（点击实时预览，自动适配日间 / 夜间模式，访客同步可见）
+                      {L('面板配色主题（点击实时预览，自动适配日间 / 夜间模式，访客同步可见）', 'Color Theme (live preview, adapts to Day/Night, synced for visitors)')}
                     </div>
                     <div className="theme-preset-grid">
                       {THEME_PRESETS.map((preset) => {
@@ -1136,16 +1371,14 @@ export default function SettingsDrawer({
                             onClick={() => updateAppearance({ themePreset: preset.id })}
                           >
                             <span
-                              className="theme-swatch-dot"
-                              style={{
-                                background: `linear-gradient(145deg, ${preset.swatch} 55%, ${preset.swatchSoft} 100%)`,
-                              }}
+                              className={`theme-swatch-dot ${preset.patternClass || ''}`}
+                              style={{ '--sw': preset.swatch, '--sw-soft': preset.swatchSoft }}
                             >
                               {selected && <Check size={13} color="#fff" strokeWidth={2.6} />}
                             </span>
                             <span className="theme-preset-meta">
-                              <span className="theme-preset-name">{preset.name}</span>
-                              <span className="theme-preset-desc">{preset.desc}</span>
+                              <span className="theme-preset-name">{isEn ? preset.nameEn || preset.name : preset.name}</span>
+                              <span className="theme-preset-desc">{isEn ? preset.descEn || preset.desc : preset.desc}</span>
                             </span>
                           </button>
                         );
@@ -1153,7 +1386,7 @@ export default function SettingsDrawer({
                     </div>
 
                     <div className="field-label" style={{ marginTop: 14, marginBottom: 8 }}>
-                      底部导航栏质感
+                      {L('底部导航栏质感', 'Bottom Navigation Dock Style')}
                     </div>
                     <div className="dock-style-grid">
                       {DOCK_STYLES.map((opt) => {
@@ -1175,13 +1408,113 @@ export default function SettingsDrawer({
                               </div>
                             </div>
                             <div>
-                              <div className="theme-preset-name">{opt.name}</div>
-                              <div className="theme-preset-desc">{opt.desc}</div>
+                              <div className="theme-preset-name">{isEn ? opt.nameEn || opt.name : opt.name}</div>
+                              <div className="theme-preset-desc">{isEn ? opt.descEn || opt.desc : opt.desc}</div>
                             </div>
                           </button>
                         );
                       })}
                     </div>
+
+                    <div className="field-label" style={{ marginTop: 16, marginBottom: 8 }}>
+                      {L('迷你黑胶留声机（名片左下角站内播放器，可独立开关）', 'Mini Vinyl Turntable (in-card audio player, toggle independently)')}
+                    </div>
+                    <div className="pet-mode-row">
+                      <button
+                        type="button"
+                        className={`pill ${turntableOn ? 'rose' : ''}`}
+                        style={{ cursor: 'pointer' }}
+                        aria-pressed={turntableOn}
+                        onClick={() => setTurntableEnabled(true)}
+                      >
+                        {turntableOn ? '✓ ' : ''}{L('开启留声机', 'Enable Turntable')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`pill ${!turntableOn ? 'rose' : ''}`}
+                        style={{ cursor: 'pointer' }}
+                        aria-pressed={!turntableOn}
+                        onClick={() => setTurntableEnabled(false)}
+                      >
+                        {!turntableOn ? '✓ ' : ''}{L('关闭留声机（点歌直发私聊）', 'Disable (Send Tracks to DM)')}
+                      </button>
+                    </div>
+                    <div className="hint-note" style={{ marginTop: 6 }}>
+                      {turntableOn
+                        ? L(
+                            '有 ≤20MB 可试听歌曲时在名片左下角显示；超 20MB 或无损曲目会自动显示为「私聊听」直发机器人原音质。',
+                            'Shown on the card when ≤20MB streamable tracks exist; larger or lossless tracks show a "Send to DM" button for original audio.'
+                          )
+                        : L(
+                            '已关闭站内留声机，右侧「最近在听」点击后直接把原音质音频发到机器人私聊（支持 2GB 无损与锁屏播放）。',
+                            'In-app turntable is off. Tapping tracks in your playlist sends original audio directly to Bot DM (supports up to 2GB lossless & lock-screen playback).'
+                          )}
+                    </div>
+
+                    <div className="field-label" style={{ marginTop: 14, marginBottom: 8 }}>
+                      {L('像素小宠物（可选装饰，默认关闭以兼顾低端机流畅度）', 'Pixel Companion Pet (optional, off by default for smoothness)')}
+                    </div>
+                    <div className="pet-species-grid">
+                      {PET_SPECIES_OPTIONS.map((opt) => {
+                        const selected = (petOn ? petSpecies : 'off') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`pet-species-card ${selected ? 'selected' : ''}`}
+                            aria-pressed={selected}
+                            onClick={() => selectPetSpecies(opt.id)}
+                          >
+                            <span className="pet-species-emoji" aria-hidden="true">
+                              {opt.emoji}
+                            </span>
+                            <span className="pet-species-meta">
+                              <span className="theme-preset-name">{isEn ? opt.nameEn || opt.name : opt.name}</span>
+                              <span className="theme-preset-desc">{isEn ? opt.descEn || opt.desc : opt.desc}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {petOn && (
+                      <>
+                        <div className="field-label" style={{ marginTop: 12, marginBottom: 6 }}>
+                          {L('宠物允许出没的页面（切换页面时会跟着溜达过去，默认避开访客页）', 'Pages Pet Can Roam (follows tab switches, avoids Inbox by default)')}
+                        </div>
+                        <div className="pet-tab-pills">
+                          {PET_TAB_OPTIONS.map((t) => {
+                            const active = petTabs.includes(t.id);
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                className={`pill ${active ? 'rose' : ''}`}
+                                style={{ cursor: 'pointer' }}
+                                aria-pressed={active}
+                                onClick={() => togglePetTab(t.id)}
+                              >
+                                {active ? '✓ ' : ''}
+                                {isEn ? t.labelEn || t.label : t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="field" style={{ marginTop: 12, marginBottom: 2 }}>
+                          <label className="field-label">
+                            {L('戳一戳小宠物的专属台词（可选，留空按昼夜/听歌自动冒泡）', 'Custom Poke Bubble Line (optional; auto day/music lines when blank)')}
+                          </label>
+                          <input
+                            className="input"
+                            maxLength={48}
+                            value={petGreeting}
+                            onChange={(e) => updateAppearance({ petGreeting: e.target.value }, { silent: true })}
+                            placeholder={L('例如：主人正在认真写代码，有事留言就行～', 'e.g. Owner is coding—leave a message anytime!')}
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1196,7 +1529,7 @@ export default function SettingsDrawer({
                 >
                   <span className="update-collapse-title">
                     <Sparkles size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                    <span>名片主徽章</span>
+                    <span>{L('名片主徽章', 'Card Emblem')}</span>
                     <span className="update-collapse-badge">{emblemModeLabel}</span>
                   </span>
                   {profilePanels.emblem ? (
@@ -1225,9 +1558,9 @@ export default function SettingsDrawer({
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {[
-                          { id: 'builtin', label: '内置玫瑰' },
-                          { id: 'tg_sticker', label: 'TG 贴纸·表情' },
-                          { id: 'url', label: '图片链接' },
+                          { id: 'builtin', label: L('内置玫瑰', 'Built-in') },
+                          { id: 'tg_sticker', label: L('TG 贴纸·表情', 'TG Sticker') },
+                          { id: 'url', label: L('图片链接', 'Image URL') },
                         ].map((mode) => (
                           <button
                             key={mode.id}
@@ -1245,9 +1578,9 @@ export default function SettingsDrawer({
                     {emblem.type === 'builtin' && (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                         {[
-                          { id: 'owner', label: '玫瑰花瓣' },
-                          { id: 'bottle', label: '水晶药水瓶' },
-                          { id: 'crown', label: '星辰皇冠' },
+                          { id: 'owner', label: L('玫瑰花瓣', 'Rose Petal') },
+                          { id: 'bottle', label: L('水晶药水瓶', 'Crystal Bottle') },
+                          { id: 'crown', label: L('星辰皇冠', 'Star Crown') },
                         ].map((opt) => (
                           <button
                             key={opt.id}
@@ -1264,7 +1597,7 @@ export default function SettingsDrawer({
 
                     {emblem.type === 'url' && (
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label className="field-label">透明底 PNG / WebP / GIF 图片链接</label>
+                        <label className="field-label">{L('透明底 PNG / WebP / GIF 图片链接', 'Transparent PNG / WebP / GIF Image URL')}</label>
                         <input
                           className="input"
                           value={emblem.url || ''}
@@ -1287,7 +1620,15 @@ export default function SettingsDrawer({
                             lineHeight: 1.5,
                           }}
                         >
-                          💡 <b>最快捷方式</b>：直接私聊机器人发 <code>/set</code>，再发任意一张贴纸、收藏的 TG 自定义表情或贴纸包链接即可秒设！也可在下方贴贴纸包链接挑选：
+                          {isEn ? (
+                            <>
+                              💡 <b>Fastest way</b>: DM the bot <code>/set</code>, then send any sticker, custom Telegram emoji, or sticker pack link! Or paste a pack link below:
+                            </>
+                          ) : (
+                            <>
+                              💡 <b>最快捷方式</b>：直接私聊机器人发 <code>/set</code>，再发任意一张贴纸、收藏的 TG 自定义表情或贴纸包链接即可秒设！也可在下方贴贴纸包链接挑选：
+                            </>
+                          )}
                         </div>
 
                         <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
@@ -1295,7 +1636,7 @@ export default function SettingsDrawer({
                             className="input"
                             value={packInput}
                             onChange={(e) => setPackInput(e.target.value)}
-                            placeholder="粘贴 t.me/addstickers/... 或 addemoji/..."
+                            placeholder={L('粘贴 t.me/addstickers/... 或 addemoji/...', 'Paste t.me/addstickers/... or addemoji/...')}
                           />
                           <button
                             type="button"
@@ -1304,14 +1645,14 @@ export default function SettingsDrawer({
                             disabled={loadingPack}
                             onClick={handleFetchStickerPack}
                           >
-                            {loadingPack ? <RefreshCw size={14} className="spin" /> : '拉取'}
+                            {loadingPack ? <RefreshCw size={14} className="spin" /> : L('拉取', 'Load')}
                           </button>
                         </div>
 
                         {loadedPack?.stickers?.length > 0 && (
                           <div style={{ marginBottom: 12 }}>
                             <div className="field-label">
-                              「{loadedPack.title}」点击选用（支持静态 / 动态）
+                              {L(`「${loadedPack.title}」点击选用（支持静态 / 动态）`, `"${loadedPack.title}" — tap to select (static & animated)`)}
                             </div>
                             <div className="sticker-grid">
                               {loadedPack.stickers.map((st) => (
@@ -1323,6 +1664,7 @@ export default function SettingsDrawer({
                                 >
                                   <TgStickerMedia
                                     fileId={st.thumbFileId || st.fileId}
+                                    src={st.previewUrl || ''}
                                     format={st.thumbFileId ? 'webp' : st.format}
                                     emoji={st.emoji}
                                     size={42}
@@ -1336,7 +1678,7 @@ export default function SettingsDrawer({
 
                         {emblem.savedStickers?.length > 0 && (
                           <div>
-                            <div className="field-label">我的收藏徽章库（点击切换）</div>
+                            <div className="field-label">{L('我的收藏徽章库（点击切换）', 'Saved Emblems (tap to switch)')}</div>
                             <div className="sticker-grid">
                               {emblem.savedStickers.map((st) => (
                                 <button
@@ -1347,6 +1689,7 @@ export default function SettingsDrawer({
                                 >
                                   <TgStickerMedia
                                     fileId={st.thumbFileId || st.fileId}
+                                    src={st.previewUrl || ''}
                                     format={st.thumbFileId ? 'webp' : st.format}
                                     emoji={st.emoji}
                                     size={42}
@@ -1373,7 +1716,7 @@ export default function SettingsDrawer({
                 >
                   <span className="update-collapse-title">
                     <Music2 size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                    <span>我的歌单 / 最近在听</span>
+                    <span>{L('我的歌单 / 最近在听', 'Playlist / Now Playing')}</span>
                     <span className="update-collapse-badge">{musicBadgeLabel}</span>
                   </span>
                   {profilePanels.music ? (
@@ -1395,9 +1738,12 @@ export default function SettingsDrawer({
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>在名片页公开展示歌单</div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{L('在名片页公开展示歌单', 'Show Playlist on Card')}</div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>
-                          未收录曲目或关闭时访客端自动隐藏；关闭不会删除已转发的歌。
+                          {L(
+                            '未收录曲目或关闭时访客端自动隐藏；关闭不会删除已转发的歌。',
+                            'Auto-hidden for visitors when empty or off; toggling off never deletes tracks.'
+                          )}
                         </div>
                       </div>
                       <button
@@ -1411,14 +1757,43 @@ export default function SettingsDrawer({
                       </button>
                     </div>
 
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        marginBottom: 12,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{L('名片左下角添加迷你黑胶留声机', 'Show Mini Vinyl Turntable on Card')}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>
+                          {L(
+                            '开启后支持 ≤20MB 音频站内直接试听；超 20MB 无损文件自动转为「私聊听」发原音质。关闭则全部点歌直发私聊。',
+                            'Streams ≤20MB tracks in-app; >20MB lossless files switch to "Send to DM". When off, all tracks deliver via Bot DM.'
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={turntableOn}
+                        className={`switch ${turntableOn ? 'on' : ''}`}
+                        onClick={() => setTurntableEnabled(!turntableOn)}
+                      >
+                        <span className="switch-knob" />
+                      </button>
+                    </div>
+
                     <div className="field">
-                      <label className="field-label">歌单卡片标题（最多 24 字）</label>
+                      <label className="field-label">{L('歌单卡片标题（最多 24 字）', 'Playlist Card Title (max 24 chars)')}</label>
                       <input
                         className="input"
                         maxLength={24}
                         value={musicDraft.title ?? '最近在听'}
                         onChange={(e) => updateMusicField('title', e.target.value)}
-                        placeholder="留空默认显示「最近在听」"
+                        placeholder={L('留空默认显示「最近在听」', 'Defaults to "Now Playing" if blank')}
                       />
                     </div>
 
@@ -1433,12 +1808,20 @@ export default function SettingsDrawer({
                         lineHeight: 1.55,
                       }}
                     >
-                      💡 <b>零指令添加</b>：把 Telegram 原生音频消息（含音乐频道 / 音乐 Bot 发来的歌）直接转发给机器人私聊即可自动收录（最多 20 首，支持一次多选转发）；仅识别原生音频（不含语音条与普通文件），回复/引用消息不会误收；来自公开频道的曲目会自动附带原帖链接。
+                      {isEn ? (
+                        <>
+                          💡 <b>Zero-command import</b>: Forward any native Telegram audio message (including from music channels or bots) directly to the bot DM to add it (up to 20 tracks, batch-forward supported). Voice notes, regular files, and replies are ignored; public channel tracks auto-link the original post.
+                        </>
+                      ) : (
+                        <>
+                          💡 <b>零指令添加</b>：把 Telegram 原生音频消息（含音乐频道 / 音乐 Bot 发来的歌）直接转发给机器人私聊即可自动收录（最多 20 首，支持一次多选转发）；仅识别原生音频（不含语音条与普通文件），回复/引用消息不会误收；来自公开频道的曲目会自动附带原帖链接。
+                        </>
+                      )}
                     </div>
 
                     {musicTrackList.length === 0 ? (
                       <div className="empty-state" style={{ padding: '14px 8px', fontSize: 12 }}>
-                        还没有收录歌曲，直接转发一首音频给机器人即可自动出现在这里 🎵
+                        {L('还没有收录歌曲，直接转发一首音频给机器人即可自动出现在这里 🎵', 'No tracks yet — forward an audio message to the bot to add it here 🎵')}
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1449,7 +1832,7 @@ export default function SettingsDrawer({
                               <div className="settings-music-head">
                                 <span className="nav-order-idx">{idx + 1}</span>
                                 <span className="settings-music-meta">
-                                  {durText ? `${durText}` : '音频'}
+                                  {durText ? `${durText}` : L('音频', 'Audio')}
                                   {track.sourceUrl ? (
                                     <>
                                       {' · '}
@@ -1458,7 +1841,7 @@ export default function SettingsDrawer({
                                         className="settings-music-src-link"
                                         onClick={() => openExternalUrl(track.sourceUrl)}
                                       >
-                                        {track.sourceTitle || '频道原帖'} <ExternalLink size={10} />
+                                        {track.sourceTitle || L('频道原帖', 'Channel Post')} <ExternalLink size={10} />
                                       </button>
                                     </>
                                   ) : null}
@@ -1469,7 +1852,7 @@ export default function SettingsDrawer({
                                     className="icon-btn"
                                     style={{ width: 28, height: 28 }}
                                     disabled={idx === 0}
-                                    aria-label="上移"
+                                    aria-label={L('上移', 'Move up')}
                                     onClick={() => handleMoveMusicTrack(idx, -1)}
                                   >
                                     <ArrowUp size={13} />
@@ -1479,7 +1862,7 @@ export default function SettingsDrawer({
                                     className="icon-btn"
                                     style={{ width: 28, height: 28 }}
                                     disabled={idx === musicTrackList.length - 1}
-                                    aria-label="下移"
+                                    aria-label={L('下移', 'Move down')}
                                     onClick={() => handleMoveMusicTrack(idx, 1)}
                                   >
                                     <ArrowDown size={13} />
@@ -1488,7 +1871,7 @@ export default function SettingsDrawer({
                                     type="button"
                                     className="icon-btn"
                                     style={{ width: 28, height: 28 }}
-                                    aria-label="删除曲目"
+                                    aria-label={L('删除曲目', 'Remove track')}
                                     onClick={() => handleRemoveMusicTrack(idx)}
                                   >
                                     <Trash2 size={13} color="var(--red)" />
@@ -1501,7 +1884,7 @@ export default function SettingsDrawer({
                                   style={{ background: 'var(--bg-elevated)', padding: '7px 10px', fontSize: 12.5 }}
                                   maxLength={80}
                                   value={track.title || ''}
-                                  placeholder="歌名（留空默认「未命名音频」）"
+                                  placeholder={L('歌名（留空默认「未命名音频」）', 'Title (defaults to Untitled)')}
                                   onChange={(e) => handleUpdateMusicTrack(idx, 'title', e.target.value)}
                                 />
                                 <input
@@ -1509,7 +1892,7 @@ export default function SettingsDrawer({
                                   style={{ background: 'var(--bg-elevated)', padding: '7px 10px', fontSize: 12.5 }}
                                   maxLength={60}
                                   value={track.performer || ''}
-                                  placeholder="歌手（可选）"
+                                  placeholder={L('歌手（可选）', 'Artist (optional)')}
                                   onChange={(e) => handleUpdateMusicTrack(idx, 'performer', e.target.value)}
                                 />
                               </div>
@@ -1531,9 +1914,11 @@ export default function SettingsDrawer({
                   onClick={() => toggleProfilePanel('ticket')}
                 >
                   <span className="update-collapse-title">
-                    <span>🎫 票根细节与展示开关</span>
+                    <span>{L('🎫 票根细节与展示开关', '🎫 Stub Labels & Display')}</span>
                     <span className="update-collapse-badge">
-                      {draft.profile.noteLines?.trim() ? draft.profile.noteTitle?.trim() || '来信礼仪' : '票根 / 署名'}
+                      {draft.profile.noteLines?.trim()
+                        ? localizeDefaultField('noteTitle', draft.profile.noteTitle?.trim() || '来信礼仪', lang)
+                        : L('票根 / 署名', 'Stub / Badge')}
                     </span>
                   </span>
                   {profilePanels.ticket ? (
@@ -1547,49 +1932,49 @@ export default function SettingsDrawer({
                   <div className="update-fork-body">
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                       <div className="field">
-                        <label className="field-label">右侧票根顶部小标（留空隐藏）</label>
+                        <label className="field-label">{L('右侧票根顶部小标（留空隐藏）', 'Stub Top Label (blank to hide)')}</label>
                         <input
                           className="input"
                           value={draft.profile.ownerTag ?? ''}
                           onChange={(e) => updateField('profile', 'ownerTag', e.target.value)}
-                          placeholder="例如：个人名片"
+                          placeholder={L('例如：个人名片', 'e.g. Profile Card')}
                         />
                       </div>
                       <div className="field">
-                        <label className="field-label">右侧票根主头衔（留空隐藏）</label>
+                        <label className="field-label">{L('右侧票根主头衔（留空隐藏）', 'Stub Title (blank to hide)')}</label>
                         <input
                           className="input"
                           value={draft.profile.badgeTitle ?? ''}
                           onChange={(e) => updateField('profile', 'badgeTitle', e.target.value)}
-                          placeholder="例如：站长 · Owner"
+                          placeholder={L('例如：站长 · Owner', 'e.g. Owner')}
                         />
                       </div>
                     </div>
                     <div className="field">
-                      <label className="field-label">右侧票根副标（留空隐藏）</label>
+                      <label className="field-label">{L('右侧票根副标（留空隐藏）', 'Stub Subtitle (blank to hide)')}</label>
                       <input
                         className="input"
                         value={draft.profile.joinedText ?? ''}
                         onChange={(e) => updateField('profile', 'joinedText', e.target.value)}
-                        placeholder="可选：留空则不显示，也可填写城市或个性短句"
+                        placeholder={L('可选：留空则不显示，也可填写城市或个性短句', 'Optional: city, timezone, or short motto')}
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">下方说明卡标题（如「来信礼仪」「关于我」）</label>
+                      <label className="field-label">{L('下方说明卡标题（如「来信礼仪」「关于我」）', 'Note Card Title (e.g. "Etiquette" / "About Me")')}</label>
                       <input
                         className="input"
                         value={draft.profile.noteTitle ?? '来信礼仪'}
                         onChange={(e) => updateField('profile', 'noteTitle', e.target.value)}
-                        placeholder="来信礼仪"
+                        placeholder={L('来信礼仪', 'Contact Etiquette')}
                       />
                     </div>
                     <div className="field">
-                      <label className="field-label">下方说明卡内容（每行一条，全部留空则隐藏）</label>
+                      <label className="field-label">{L('下方说明卡内容（每行一条，全部留空则隐藏）', 'Note Card Lines (one per line; leave blank to hide)')}</label>
                       <textarea
                         className="textarea"
                         value={draft.profile.noteLines ?? ''}
                         onChange={(e) => updateField('profile', 'noteLines', e.target.value)}
-                        placeholder="例如：初次私聊请直接说明来意，不用只发「在吗」"
+                        placeholder={L('例如：初次私聊请直接说明来意，不用只发「在吗」', 'e.g. Please state your topic directly instead of just saying "hi"')}
                       />
                     </div>
 
@@ -1605,9 +1990,12 @@ export default function SettingsDrawer({
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>在名片上公开显示本月访客数</div>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{L('在名片上公开显示本月访客数', 'Show Monthly Visitor Count on Card')}</div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>
-                          只统计通过 Telegram 打开名片的访客，每人每月计一次，不含你自己。
+                          {L(
+                            '只统计通过 Telegram 打开名片的访客，每人每月计一次，不含你自己。',
+                            'Counts unique Telegram visitors once per month, excluding yourself.'
+                          )}
                         </div>
                       </div>
                       <button
@@ -1637,9 +2025,9 @@ export default function SettingsDrawer({
                         }}
                       >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>在名片底部显示 RosePanel 署名</div>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{L('在名片底部显示 RosePanel 署名', 'Show RosePanel Footer Attribution')}</div>
                           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.5 }}>
-                            署名能帮助更多人发现 RosePanel，感谢你的支持 🌹
+                            {L('署名能帮助更多人发现 RosePanel，感谢你的支持 🌹', 'Helps more people discover RosePanel — thank you! 🌹')}
                           </div>
                         </div>
                         <button
@@ -1656,9 +2044,9 @@ export default function SettingsDrawer({
                       {draft.profile.showPoweredBy !== false && (
                         <div className="powered-by-preview">
                           <span className="powered-by-preview-text">
-                            {BRAND_SIGNATURE} · <span className="card-powered-by-cta">想要同款？</span>
+                            {BRAND_SIGNATURE} · <span className="card-powered-by-cta">{L('想要同款？', 'Get one?')}</span>
                           </span>
-                          <span className="powered-by-preview-badge">访客可见</span>
+                          <span className="powered-by-preview-badge">{L('访客可见', 'Public')}</span>
                         </div>
                       )}
                     </div>
@@ -1675,7 +2063,7 @@ export default function SettingsDrawer({
                   onClick={() => toggleProfilePanel('splash')}
                 >
                   <span className="update-collapse-title">
-                    <span>🪄 开屏加载页风格</span>
+                    <span>{L('🪄 开屏加载页风格', '🪄 0ms Splash Screen')}</span>
                     <span className="update-collapse-badge">{splashStyleLabel}</span>
                   </span>
                   {profilePanels.splash ? (
@@ -1688,13 +2076,13 @@ export default function SettingsDrawer({
                 {profilePanels.splash && (
                   <div className="update-fork-body">
                     <div className="row-desc wrap" style={{ marginBottom: 10 }}>
-                      新访客首次打开面板时 0ms 即显的开屏动画与提示语
+                      {L('新访客首次打开面板时 0ms 即显的开屏动画与提示语', 'Instant 0ms loading screen animation & caption shown to visitors')}
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
                       {[
-                        { id: 'emblem', label: '✨ 徽章呼吸' },
-                        { id: 'emoji', label: '🌹 表情跳动' },
-                        { id: 'skeleton', label: '🪄 卡片骨架屏' },
+                        { id: 'emblem', label: L('✨ 徽章呼吸', '✨ Emblem Glow') },
+                        { id: 'emoji', label: L('🌹 表情跳动', '🌹 Bouncing Emoji') },
+                        { id: 'skeleton', label: L('🪄 卡片骨架屏', '🪄 Card Skeleton') },
                       ].map((opt) => (
                         <button
                           key={opt.id}
@@ -1721,7 +2109,7 @@ export default function SettingsDrawer({
                         className="input"
                         value={draft.profile?.splash?.text ?? '正在打开个人面板…'}
                         onChange={(e) => updateSplash({ text: e.target.value })}
-                        placeholder="加载提示文案，如：正在打开个人面板…"
+                        placeholder={L('加载提示文案，如：正在打开个人面板…', 'Loading caption, e.g. Opening personal panel…')}
                       />
                     </div>
                   </div>
@@ -1737,8 +2125,8 @@ export default function SettingsDrawer({
                   onClick={() => toggleProfilePanel('nav')}
                 >
                   <span className="update-collapse-title">
-                    <span>🧭 导航顺序</span>
-                    <span className="update-collapse-badge">默认：{defaultNavLabel}</span>
+                    <span>{L('🧭 导航顺序', '🧭 Navigation Order')}</span>
+                    <span className="update-collapse-badge">{L(`默认：${defaultNavLabel}`, `Default: ${defaultNavLabel}`)}</span>
                   </span>
                   {profilePanels.nav ? (
                     <ChevronDown size={16} style={{ flexShrink: 0 }} />
@@ -1750,7 +2138,7 @@ export default function SettingsDrawer({
                 {profilePanels.nav && (
                   <div className="update-fork-body">
                     <div className="row-desc wrap" style={{ marginBottom: 10 }}>
-                      第一个是打开面板时的默认页；访客看不到的页面会自动跳过
+                      {L('第一个是打开面板时的默认页；访客看不到的页面会自动跳过', 'First item is the landing tab; tabs hidden from visitors are skipped automatically')}
                     </div>
                     <div className="nav-order-list">
                       {visibleOrder.map((id, idx) => {
@@ -1762,7 +2150,7 @@ export default function SettingsDrawer({
                               <span className="nav-order-label">{info.label}</span>
                               {idx === 0 && (
                                 <span className="pill rose" style={{ padding: '2px 7px', fontSize: 10 }}>
-                                  默认页
+                                  {L('默认页', 'Default')}
                                 </span>
                               )}
                               {info.note && (
@@ -1776,8 +2164,8 @@ export default function SettingsDrawer({
                                 type="button"
                                 className="icon-btn"
                                 disabled={idx === 0}
-                                title="上移"
-                                aria-label={`上移 ${info.label}`}
+                                title={L('上移', 'Move up')}
+                                aria-label={L(`上移 ${info.label}`, `Move ${info.label} up`)}
                                 onClick={() => moveNavItem(idx, -1)}
                               >
                                 <ArrowUp size={13} />
@@ -1786,8 +2174,8 @@ export default function SettingsDrawer({
                                 type="button"
                                 className="icon-btn"
                                 disabled={idx === visibleOrder.length - 1}
-                                title="下移"
-                                aria-label={`下移 ${info.label}`}
+                                title={L('下移', 'Move down')}
+                                aria-label={L(`下移 ${info.label}`, `Move ${info.label} down`)}
                                 onClick={() => moveNavItem(idx, 1)}
                               >
                                 <ArrowDown size={13} />
@@ -1827,7 +2215,7 @@ export default function SettingsDrawer({
                       onClick={() => handleUpdateSite(idx, 'visibility', isPriv ? 'public' : 'private')}
                     >
                       {isPriv ? <Lock size={11} /> : <Globe size={11} />}
-                      {isPriv ? '仅我可见（私密隐藏）' : '公开可见'}
+                      {isPriv ? L('仅我可见（私密隐藏）', 'Private (Owner only)') : L('公开可见', 'Public')}
                     </button>
 
                     <div style={{ display: 'flex', gap: 5 }}>
@@ -1835,7 +2223,7 @@ export default function SettingsDrawer({
                         type="button"
                         className="icon-btn"
                         disabled={idx === 0}
-                        title="上移"
+                        title={L('上移', 'Move up')}
                         onClick={() => handleMoveSite(idx, -1)}
                       >
                         <ArrowUp size={13} />
@@ -1844,7 +2232,7 @@ export default function SettingsDrawer({
                         type="button"
                         className="icon-btn"
                         disabled={idx === draft.sites.length - 1}
-                        title="下移"
+                        title={L('下移', 'Move down')}
                         onClick={() => handleMoveSite(idx, 1)}
                       >
                         <ArrowDown size={13} />
@@ -1852,7 +2240,7 @@ export default function SettingsDrawer({
                       <button
                         type="button"
                         className="icon-btn"
-                        title="删除"
+                        title={L('删除', 'Delete')}
                         onClick={() => handleRemoveSite(idx)}
                       >
                         <Trash2 size={14} color="var(--red)" />
@@ -1872,7 +2260,7 @@ export default function SettingsDrawer({
                       className="input"
                       value={site.name}
                       onChange={(e) => handleUpdateSite(idx, 'name', e.target.value)}
-                      placeholder="站点名称"
+                      placeholder={L('站点名称', 'Site name')}
                     />
                   </div>
                   <div className="field">
@@ -1888,20 +2276,20 @@ export default function SettingsDrawer({
                       className="input"
                       value={site.category}
                       onChange={(e) => handleUpdateSite(idx, 'category', e.target.value)}
-                      placeholder="分类（如 博客 / 常用 / 后台）"
+                      placeholder={L('分类（如 博客 / 常用 / 后台）', 'Category (e.g. Blog / Tools)')}
                     />
                     <input
                       className="input"
                       value={site.badge}
                       onChange={(e) => handleUpdateSite(idx, 'badge', e.target.value)}
-                      placeholder="角标（可选，如 主站）"
+                      placeholder={L('角标（可选，如 主站）', 'Badge (optional, e.g. Main)')}
                     />
                   </div>
                   <input
                     className="input"
                     value={site.description}
                     onChange={(e) => handleUpdateSite(idx, 'description', e.target.value)}
-                    placeholder="一句话介绍"
+                    placeholder={L('一句话介绍', 'Short description')}
                   />
                 </div>
               );
@@ -1909,10 +2297,10 @@ export default function SettingsDrawer({
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
               <button className="btn btn-soft btn-block" onClick={() => handleAddSite('public')}>
-                <Globe size={15} /> + 公开小站
+                <Globe size={15} /> {L('+ 公开小站', '+ Public Site')}
               </button>
               <button className="btn btn-subtle btn-block" onClick={() => handleAddSite('private')}>
-                <Lock size={15} /> + 私密常用站
+                <Lock size={15} /> {L('+ 私密常用站', '+ Private Bookmark')}
               </button>
             </div>
           </div>
@@ -1940,7 +2328,7 @@ export default function SettingsDrawer({
           <>
           <div className="card">
             <div className="field">
-              <label className="field-label">探针类型</label>
+              <label className="field-label">{L('探针类型', 'Probe Provider')}</label>
               <select
                 className="input"
                 value={draft.probe.provider || 'komari'}
@@ -1951,13 +2339,13 @@ export default function SettingsDrawer({
               >
                 {PROBE_PROVIDER_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
-                    {opt.label}
+                    {isEn ? opt.labelEn : opt.label}
                   </option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label className="field-label">{activeProvider.urlLabel}</label>
+              <label className="field-label">{isEn ? activeProvider.urlLabelEn : activeProvider.urlLabel}</label>
               <input
                 className="input"
                 value={draft.probe.url}
@@ -1966,7 +2354,9 @@ export default function SettingsDrawer({
               />
             </div>
             <div className="field">
-              <label className="field-label">对外跳转链接（可选，留空同上）</label>
+              <label className="field-label">
+                {L('对外跳转链接（可选，留空同上）', 'Public Dashboard URL (optional; defaults to API URL)')}
+              </label>
               <input
                 className="input"
                 value={draft.probe.publicUrl}
@@ -1975,20 +2365,27 @@ export default function SettingsDrawer({
               />
             </div>
             <div className="field">
-              <label className="field-label">{activeProvider.tokenLabel}</label>
+              <label className="field-label">{isEn ? activeProvider.tokenLabelEn : activeProvider.tokenLabel}</label>
               <input
                 className="input"
                 type="password"
                 value={draft.probe.apiKey}
                 onChange={(e) => updateField('probe', 'apiKey', e.target.value)}
-                placeholder={activeProvider.tokenPlaceholder}
+                placeholder={isEn ? activeProvider.tokenPlaceholderEn : activeProvider.tokenPlaceholder}
               />
             </div>
 
             <div className="list-row">
               <div className="row-main">
-                <div className="row-title" style={{ fontSize: 14 }}>仅自己可见（对访客隐藏探针）</div>
-                <div className="row-desc wrap">开启后访客看不到「探针」菜单，且服务端会拦截非站长探针请求</div>
+                <div className="row-title" style={{ fontSize: 14 }}>
+                  {L('仅自己可见（对访客隐藏探针）', 'Private Mode (hide Probe from visitors)')}
+                </div>
+                <div className="row-desc wrap">
+                  {L(
+                    '开启后访客看不到「探针」菜单，且服务端会拦截非站长探针请求',
+                    'Hides the Probe tab for non-admin visitors and blocks public probe API requests'
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -2003,8 +2400,12 @@ export default function SettingsDrawer({
 
             <div className="list-row">
               <div className="row-main">
-                <div className="row-title" style={{ fontSize: 14 }}>演示模式（未填地址时展示示例节点）</div>
-                <div className="row-desc wrap">便于在未接入探针前预览节点卡片效果</div>
+                <div className="row-title" style={{ fontSize: 14 }}>
+                  {L('演示模式（未填地址时展示示例节点）', 'Demo Mode (show sample nodes)')}
+                </div>
+                <div className="row-desc wrap">
+                  {L('便于在未接入探针前预览节点卡片效果', 'Preview node cards before connecting a live probe')}
+                </div>
               </div>
               <button
                 type="button"
@@ -2021,7 +2422,7 @@ export default function SettingsDrawer({
               disabled={testingProbe}
               onClick={handleTestProbe}
             >
-              <RefreshCw size={15} className={testingProbe ? 'spin' : ''} /> 测试探针连接
+              <RefreshCw size={15} className={testingProbe ? 'spin' : ''} /> {L('测试探针连接', 'Test Probe Connection')}
             </button>
 
             {probeTestResult && (
@@ -2044,9 +2445,14 @@ export default function SettingsDrawer({
           <div className="card">
             <div className="list-row" style={{ paddingTop: 0 }}>
               <div className="row-main">
-                <div className="row-title" style={{ fontSize: 14 }}>🔔 掉线告警（默认关闭）</div>
+                <div className="row-title" style={{ fontSize: 14 }}>
+                  🔔 {L('掉线告警（默认关闭）', 'Offline & Load Alerts (Off by default)')}
+                </div>
                 <div className="row-desc wrap">
-                  节点掉线、恢复或持续高负载时由 Bot 主动通知站长（关闭时零探针请求、零 KV 写入）
+                  {L(
+                    '节点掉线、恢复或持续高负载时由 Bot 主动通知站长（关闭时零探针请求、零 KV 写入）',
+                    'Bot alerts you on node downtime, recovery, or sustained high load (0 requests & 0 KV writes when off)'
+                  )}
                 </div>
               </div>
               <button
@@ -2075,7 +2481,7 @@ export default function SettingsDrawer({
                   lineHeight: 1.5,
                 }}
               >
-                ⚠️ 请先配置 ADMIN_IDS 或绑定通知群
+                ⚠️ {L('请先配置 ADMIN_IDS 或绑定通知群', 'Configure ADMIN_IDS or bind a forum group first')}
               </div>
             ) : (
               <div
@@ -2089,8 +2495,10 @@ export default function SettingsDrawer({
                   lineHeight: 1.5,
                 }}
               >
-                通知会发到：
-                {alertInboxMode === 'topic' ? '通知群「🔔 探针告警」话题' : 'Bot 私聊'}
+                {L('通知会发到：', 'Alerts deliver to: ')}
+                {alertInboxMode === 'topic'
+                  ? L('通知群「🔔 探针告警」话题', 'Forum group "🔔 Probe Alerts" topic')
+                  : L('Bot 私聊', 'Bot DM')}
               </div>
             )}
 
@@ -2098,20 +2506,20 @@ export default function SettingsDrawer({
               <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="field-label">检测间隔</label>
+                    <label className="field-label">{L('检测间隔', 'Check Interval')}</label>
                     <select
                       className="input"
                       value={probeAlerts.intervalMinutes}
                       onChange={(e) => updateProbeAlerts({ intervalMinutes: Number(e.target.value) })}
                     >
-                      <option value={5}>每 5 分钟</option>
-                      <option value={10}>每 10 分钟</option>
-                      <option value={15}>每 15 分钟</option>
-                      <option value={30}>每 30 分钟</option>
+                      <option value={5}>{L('每 5 分钟', 'Every 5 min')}</option>
+                      <option value={10}>{L('每 10 分钟', 'Every 10 min')}</option>
+                      <option value={15}>{L('每 15 分钟', 'Every 15 min')}</option>
+                      <option value={30}>{L('每 30 分钟', 'Every 30 min')}</option>
                     </select>
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="field-label">确认次数（1–5）</label>
+                    <label className="field-label">{L('确认次数（1–5）', 'Confirm Checks (1–5)')}</label>
                     <input
                       className="input"
                       type="number"
@@ -2129,8 +2537,12 @@ export default function SettingsDrawer({
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>节点恢复时发送静默通知</div>
-                    <div className="row-desc wrap">仅对之前通知过掉线的节点发送恢复提醒（静默不响铃）</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>
+                      {L('节点恢复时发送静默通知', 'Silent Recovery Notification')}
+                    </div>
+                    <div className="row-desc wrap">
+                      {L('仅对之前通知过掉线的节点发送恢复提醒（静默不响铃）', 'Sends a silent alert when a previously offline node recovers')}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -2143,8 +2555,12 @@ export default function SettingsDrawer({
 
                 <div className="list-row" style={{ marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>资源超限告警（CPU / 内存 / 磁盘）</div>
-                    <div className="row-desc wrap">连续多次达到阈值时提醒，回落后自动清除（不发恢复通知）</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>
+                      {L('资源超限告警（CPU / 内存 / 磁盘）', 'Resource Alerts (CPU / RAM / Disk)')}
+                    </div>
+                    <div className="row-desc wrap">
+                      {L('连续多次达到阈值时提醒，回落后自动清除（不发恢复通知）', 'Alerts after consecutive checks exceed thresholds')}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -2169,7 +2585,7 @@ export default function SettingsDrawer({
                   >
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label className="field-label">CPU 阈值（%，0 禁用）</label>
+                        <label className="field-label">{L('CPU 阈值（%，0 禁用）', 'CPU Threshold (%, 0 = off)')}</label>
                         <input
                           className="input"
                           type="number"
@@ -2184,7 +2600,7 @@ export default function SettingsDrawer({
                         />
                       </div>
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label className="field-label">内存阈值（%，0 禁用）</label>
+                        <label className="field-label">{L('内存阈值（%，0 禁用）', 'RAM Threshold (%, 0 = off)')}</label>
                         <input
                           className="input"
                           type="number"
@@ -2199,7 +2615,7 @@ export default function SettingsDrawer({
                         />
                       </div>
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label className="field-label">磁盘阈值（%，0 禁用）</label>
+                        <label className="field-label">{L('磁盘阈值（%，0 禁用）', 'Disk Threshold (%, 0 = off)')}</label>
                         <input
                           className="input"
                           type="number"
@@ -2214,7 +2630,7 @@ export default function SettingsDrawer({
                         />
                       </div>
                       <div className="field" style={{ marginBottom: 0 }}>
-                        <label className="field-label">持续次数（1–10）</label>
+                        <label className="field-label">{L('持续次数（1–10）', 'Sustain Checks (1–10)')}</label>
                         <input
                           className="input"
                           type="number"
@@ -2236,10 +2652,10 @@ export default function SettingsDrawer({
 
                 <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                   <div className="field-label" style={{ marginBottom: 6 }}>
-                    静音节点（点击切换，静音后完全跳过检测与通知）
+                    {L('静音节点（点击切换，静音后完全跳过检测与通知）', 'Muted Nodes (tap to skip checks & alerts)')}
                   </div>
                   {loadingAlertNodes ? (
-                    <div className="row-desc">正在加载节点列表…</div>
+                    <div className="row-desc">{L('正在加载节点列表…', 'Loading nodes…')}</div>
                   ) : alertNodes.length > 0 || extraMutedUuids.length > 0 ? (
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {alertNodes.map((node) => {
@@ -2273,7 +2689,10 @@ export default function SettingsDrawer({
                     </div>
                   ) : (
                     <div className="row-desc wrap">
-                      暂未拉取到节点列表：请先填写探针地址并点击上方「测试探针连接」或保存后重新打开。
+                      {L(
+                        '暂未拉取到节点列表：请先填写探针地址并点击上方「测试探针连接」或保存后重新打开。',
+                        'No nodes loaded yet — enter your probe URL and tap "Test Probe Connection" above.'
+                      )}
                     </div>
                   )}
                 </div>
@@ -2285,7 +2704,7 @@ export default function SettingsDrawer({
                   disabled={sendingAlertTest}
                   onClick={handleTestProbeAlert}
                 >
-                  {sendingAlertTest ? '发送中…' : '🔔 发送测试告警'}
+                  {sendingAlertTest ? L('发送中…', 'Sending…') : L('🔔 发送测试告警', '🔔 Send Test Alert')}
                 </button>
               </div>
             )}
@@ -2310,10 +2729,16 @@ export default function SettingsDrawer({
                   }}
                 >
                   {adminConfig.inboxMode === 'topic'
-                    ? '当前通知方式：话题群'
+                    ? L('当前通知方式：话题群', 'Inbox mode: Forum Topics')
                     : adminConfig.inboxMode === 'dm'
-                      ? '当前通知方式：Bot 私聊推送（绑定话题群后自动切换）'
-                      : '当前通知方式：未配置（配置 ADMIN_IDS 或在话题群发送 /bind 开启）'}
+                      ? L(
+                          '当前通知方式：Bot 私聊推送（绑定话题群后自动切换）',
+                          'Inbox mode: Bot DM Push (send /bind in a forum group to switch to Topics)'
+                        )
+                      : L(
+                          '当前通知方式：未配置（配置 ADMIN_IDS 或在话题群发送 /bind 开启）',
+                          'Inbox mode: Not configured (set ADMIN_IDS or send /bind in a forum group)'
+                        )}
                 </div>
                 {adminConfig.ownerUnreachable && (
                   <div
@@ -2327,7 +2752,10 @@ export default function SettingsDrawer({
                       lineHeight: 1.5,
                     }}
                   >
-                    ⚠️ 请先私聊 Bot 发送 /start，否则收不到推送（消息仍可在面板查看）
+                    ⚠️ {L(
+                      '请先私聊 Bot 发送 /start，否则收不到推送（消息仍可在面板查看）',
+                      'Send /start to your bot in DM first to receive pushes (messages still show in the panel)'
+                    )}
                   </div>
                 )}
                 {adminConfig.webhookNeedsResync && (
@@ -2342,24 +2770,30 @@ export default function SettingsDrawer({
                       lineHeight: 1.5,
                     }}
                   >
-                    💡 请重新运行一次 /setup 以启用表情回应同步
+                    💡 {L('请重新运行一次 /setup 以启用表情回应同步', 'Run /setup once again to enable emoji reaction sync')}
                   </div>
                 )}
               </div>
             )}
             <div>
-              <label className="field-label">私聊防骚扰人机验证模式（陌生人点 /start 或发消息立即触发）</label>
+              <label className="field-label">
+                {L(
+                  '私聊防骚扰人机验证模式（陌生人点 /start 或发消息立即触发）',
+                  'Human Verification Mode (triggers when strangers send /start or message)'
+                )}
+              </label>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
                 {[
-                  { id: 'emoji', label: '🎯 Emoji 找茬/点选', desc: '0延迟推荐' },
+                  { id: 'emoji', label: L('🎯 Emoji 找茬/点选', '🎯 Emoji Tap'), desc: L('0延迟推荐', 'Instant · Recommended') },
                   {
                     id: 'sticker_quiz',
-                    label: '🎭 表情包看图猜题',
-                    desc: `已录 ${(draft.pmBot.stickerChallenges || []).length} 题`,
+                    label: L('🎭 表情包看图猜题', '🎭 Sticker Quiz'),
+                    desc: L(`已录 ${(draft.pmBot.stickerChallenges || []).length} 题`, `${(draft.pmBot.stickerChallenges || []).length} saved`),
                   },
-                  { id: 'quiz', label: '📝 常识题库', desc: '0延迟四选一' },
-                  { id: 'turnstile', label: '🛡️ CF Turnstile', desc: '严格防扫号' },
-                  { id: 'off', label: '关闭验证', desc: '直接转发' },
+                  { id: 'curve_drag', label: L('〰️ 曲线缺口拖拽', '〰️ Curve Drag'), desc: L('免 Key 高防推荐', 'Zero-key · High security') },
+                  { id: 'quiz', label: L('📝 常识题库', '📝 Trivia Quiz'), desc: L('0延迟四选一', 'Instant 4-choice') },
+                  { id: 'turnstile', label: '🛡️ CF Turnstile', desc: L('严格防扫号', 'Strict anti-bot') },
+                  { id: 'off', label: L('关闭验证', 'Off'), desc: L('直接转发', 'Forward directly') },
                 ].map((opt) => {
                   const active = (draft.pmBot.verificationMode || 'emoji') === opt.id;
                   return (
@@ -2382,10 +2816,7 @@ export default function SettingsDrawer({
                 })}
               </div>
 
-              {(draft.pmBot.verificationMode === 'sticker_quiz' ||
-                (draft.pmBot.verificationMode === 'turnstile' &&
-                  !draft.pmBot.turnstileReady &&
-                  (draft.pmBot.stickerChallenges || []).length > 0)) && (
+              {draft.pmBot.verificationMode === 'sticker_quiz' && (
                 <div
                   style={{
                     background: 'var(--bg-subtle)',
@@ -2403,20 +2834,32 @@ export default function SettingsDrawer({
                     }}
                   >
                     <span style={{ fontSize: 12, fontWeight: 700 }}>
-                      🎭 我的表情包验证题库（{(draft.pmBot.stickerChallenges || []).length} 题）
+                      🎭 {L(
+                        `我的表情包验证题库（${(draft.pmBot.stickerChallenges || []).length} 题）`,
+                        `Sticker Quiz Pool (${(draft.pmBot.stickerChallenges || []).length})`
+                      )}
                     </span>
                     <button
                       type="button"
                       className="btn btn-soft btn-sm"
                       onClick={() => setShowQuizAdder((v) => !v)}
                     >
-                      <Plus size={13} /> {showQuizAdder ? '收起' : '面板添加'}
+                      <Plus size={13} /> {showQuizAdder ? L('收起', 'Close') : L('面板添加', 'Add Quiz')}
                     </button>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--accent)', marginBottom: 8, lineHeight: 1.5 }}>
-                    💡 既可点右上角「面板添加」拉贴纸包选图出题，也可直接私聊机器人发 <code>/add</code> 3 秒直录！
-                    {(draft.pmBot.stickerChallenges || []).length === 0 &&
-                      '（当前题库为空时会自动回退到 Emoji 模式）'}
+                    {isEn ? (
+                      <>
+                        💡 Click "Add Quiz" to load a sticker pack, or DM your bot <code>/add</code> to create one in 3 seconds!
+                        {(draft.pmBot.stickerChallenges || []).length === 0 && ' (Falls back to Emoji mode while empty)'}
+                      </>
+                    ) : (
+                      <>
+                        💡 既可点右上角「面板添加」拉贴纸包选图出题，也可直接私聊机器人发 <code>/add</code> 3 秒直录！
+                        {(draft.pmBot.stickerChallenges || []).length === 0 &&
+                          '（当前题库为空时会自动回退到 Emoji 模式）'}
+                      </>
+                    )}
                   </div>
 
                   {showQuizAdder && (
@@ -2434,7 +2877,7 @@ export default function SettingsDrawer({
                           className="input"
                           value={quizPackInput}
                           onChange={(e) => setQuizPackInput(e.target.value)}
-                          placeholder="粘贴贴纸包链接（如 t.me/addstickers/cclovely）"
+                          placeholder={L('粘贴贴纸包链接（如 t.me/addstickers/cclovely）', 'Paste sticker pack URL (e.g. t.me/addstickers/...)')}
                         />
                         <button
                           type="button"
@@ -2443,13 +2886,13 @@ export default function SettingsDrawer({
                           disabled={quizPackLoading}
                           onClick={handleFetchQuizPack}
                         >
-                          {quizPackLoading ? <RefreshCw size={14} className="spin" /> : '拉取'}
+                          {quizPackLoading ? <RefreshCw size={14} className="spin" /> : L('拉取', 'Load')}
                         </button>
                       </div>
 
                       {quizLoadedPack?.stickers?.length > 0 && (
                         <div style={{ marginBottom: 8 }}>
-                          <div className="field-label">点击选用一张贴纸：</div>
+                          <div className="field-label">{L('点击选用一张贴纸：', 'Tap a sticker to select:')}</div>
                           <div className="sticker-grid" style={{ maxHeight: 160 }}>
                             {quizLoadedPack.stickers.map((st) => (
                               <button
@@ -2460,6 +2903,7 @@ export default function SettingsDrawer({
                               >
                                 <TgStickerMedia
                                   fileId={st.thumbFileId || st.fileId}
+                                  src={st.previewUrl || ''}
                                   format={st.thumbFileId ? 'webp' : st.format}
                                   emoji={st.emoji}
                                   size={40}
@@ -2475,12 +2919,13 @@ export default function SettingsDrawer({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                           <TgStickerMedia
                             fileId={quizSelectedSticker.thumbFileId || quizSelectedSticker.fileId}
+                            src={quizSelectedSticker.previewUrl || ''}
                             format={quizSelectedSticker.thumbFileId ? 'webp' : quizSelectedSticker.format}
                             emoji={quizSelectedSticker.emoji}
                             size={44}
                             previewOnly
                           />
-                          <span className="pill green">已选中贴纸</span>
+                          <span className="pill green">{L('已选中贴纸', 'Sticker selected')}</span>
                         </div>
                       )}
 
@@ -2489,7 +2934,7 @@ export default function SettingsDrawer({
                           className="input"
                           value={quizQuestion}
                           onChange={(e) => setQuizQuestion(e.target.value)}
-                          placeholder="问题（如：上面这个画面在干嘛？）"
+                          placeholder={L('问题（如：上面这个画面在干嘛？）', 'Question (e.g. What is happening in this sticker?)')}
                         />
                       </div>
                       <div className="field" style={{ marginBottom: 6 }}>
@@ -2497,28 +2942,38 @@ export default function SettingsDrawer({
                           className="input"
                           value={quizAnswer}
                           onChange={(e) => setQuizAnswer(e.target.value)}
-                          placeholder="正确答案（如：两条腿在晃）"
+                          placeholder={L('正确答案（如：两条腿在晃）', 'Correct answer')}
                         />
                       </div>
                       <div className="field" style={{ marginBottom: 8 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                           <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                            3 个干扰项（逗号分隔）
+                            {L('3 个干扰项（逗号分隔）', '3 wrong choices (comma-separated)')}
                           </span>
                           <button
                             type="button"
                             className="pill rose"
                             style={{ cursor: 'pointer', fontSize: 10, padding: '2px 7px' }}
-                            onClick={() => setQuizWrongText('在开挖掘机, 在写微积分, 在修宇宙飞船')}
+                            onClick={() =>
+                              setQuizWrongText(
+                                L(
+                                  '在开挖掘机, 在写微积分, 在修宇宙飞船',
+                                  'Driving an excavator, Solving calculus, Fixing a spaceship'
+                                )
+                              )
+                            }
                           >
-                            🎲 填离谱干扰项
+                            🎲 {L('填离谱干扰项', 'Random decoys')}
                           </button>
                         </div>
                         <input
                           className="input"
                           value={quizWrongText}
                           onChange={(e) => setQuizWrongText(e.target.value)}
-                          placeholder="例如：在开挖掘机, 在写微积分, 在修宇宙飞船"
+                          placeholder={L(
+                            '例如：在开挖掘机, 在写微积分, 在修宇宙飞船',
+                            'e.g. Driving an excavator, Solving calculus, Fixing a spaceship'
+                          )}
                         />
                       </div>
 
@@ -2527,7 +2982,7 @@ export default function SettingsDrawer({
                         className="btn btn-primary btn-block"
                         onClick={handleAddStickerQuiz}
                       >
-                        加入题库
+                        {L('加入题库', 'Add to Pool')}
                       </button>
                     </div>
                   )}
@@ -2547,6 +3002,7 @@ export default function SettingsDrawer({
                     >
                       <TgStickerMedia
                         fileId={item.thumbFileId || item.fileId}
+                        src={item.previewUrl || ''}
                         format={item.thumbFileId ? 'webp' : item.format}
                         emoji={item.emoji || '🎭'}
                         size={42}
@@ -2560,13 +3016,13 @@ export default function SettingsDrawer({
                           ✅ {item.answer}
                         </div>
                         <div style={{ fontSize: 10, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          干扰项：{(item.wrong || []).join(' / ')}
+                          {L('干扰项：', 'Decoys: ')}{(item.wrong || []).join(' / ')}
                         </div>
                       </div>
                       <button
                         type="button"
                         className="icon-btn"
-                        title="删除该题"
+                        title={L('删除该题', 'Delete quiz')}
                         onClick={() =>
                           updateField(
                             'pmBot',
@@ -2582,6 +3038,25 @@ export default function SettingsDrawer({
                 </div>
               )}
 
+              {draft.pmBot.verificationMode === 'curve_drag' && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    padding: '8px 10px',
+                    borderRadius: 12,
+                    marginBottom: 10,
+                    background: 'var(--green-soft)',
+                    color: 'var(--green)',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  ✅ {L(
+                    '本地 Workers 自托管曲线缺口拖拽已就绪：100% 站内出题免第三方密钥，陌生人需把弯曲片段拖进缺口拼合（绑定 D1 时支持原子防并发，连错自动冷却）。',
+                    'Self-hosted Broken-Curve Drag is ready: 100% generated on Workers with zero third-party keys (atomic single-use check on D1 with automatic cooldown).'
+                  )}
+                </div>
+              )}
+
               {draft.pmBot.verificationMode === 'turnstile' && (
                 <div
                   style={{
@@ -2594,8 +3069,11 @@ export default function SettingsDrawer({
                   }}
                 >
                   {draft.pmBot.turnstileReady
-                    ? '✅ 已检测到 Cloudflare Turnstile 密钥，严格模式就绪！'
-                    : '⚠️ 尚未配置 TURNSTILE_SITE_KEY / TURNSTILE_SECRET，未配置前将自动回退至 Emoji 点选。'}
+                    ? L('✅ 已检测到 Cloudflare Turnstile 密钥，严格模式就绪！', '✅ Cloudflare Turnstile keys detected — strict mode ready!')
+                    : L(
+                        '⚠️ 尚未配置 TURNSTILE_SITE_KEY / TURNSTILE_SECRET，未配置前将自动回退至本地曲线缺口拖拽验证。',
+                        '⚠️ TURNSTILE_SITE_KEY / TURNSTILE_SECRET not set — falls back to self-hosted Curve Drag until configured.'
+                      )}
                 </div>
               )}
 
@@ -2611,11 +3089,11 @@ export default function SettingsDrawer({
                     }}
                   >
                     <span className="update-collapse-title">
-                      <span>⚙️ 高级验证参数</span>
+                      <span>⚙️ {L('高级验证参数', 'Advanced Verification Options')}</span>
                       <span className="update-collapse-badge">
-                        免验 {draft.pmBot.verifiedDays || 30}天
+                        {L(`免验 ${draft.pmBot.verifiedDays || 30}天`, `${draft.pmBot.verifiedDays || 30}d pass`)}
                         {draft.pmBot.verificationMode !== 'turnstile'
-                          ? ` · 容错 ${draft.pmBot.maxVerifyFailures || 2}次`
+                          ? L(` · 容错 ${draft.pmBot.maxVerifyFailures || 2}次`, ` · ${draft.pmBot.maxVerifyFailures || 2} tries`)
                           : ''}
                       </span>
                     </span>
@@ -2636,9 +3114,9 @@ export default function SettingsDrawer({
                       }}
                     >
                       <div className="field" style={{ marginBottom: 10 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6, flexWrap: 'wrap' }}>
                           <label className="field-label" style={{ margin: 0 }}>
-                            验证通过免重复验证天数（1–3650 天）
+                            {L('验证通过免重复验证天数（1–3650 天）', 'Verified Pass Duration (1–3650 days)')}
                           </label>
                           <div style={{ display: 'flex', gap: 4 }}>
                             {[7, 30, 90, 365].map((d) => (
@@ -2649,7 +3127,7 @@ export default function SettingsDrawer({
                                 style={{ cursor: 'pointer', fontSize: 10, padding: '2px 7px' }}
                                 onClick={() => updateField('pmBot', 'verifiedDays', d)}
                               >
-                                {d}天
+                                {d}{L('天', 'd')}
                               </button>
                             ))}
                           </div>
@@ -2669,7 +3147,7 @@ export default function SettingsDrawer({
                       {draft.pmBot.verificationMode !== 'turnstile' && (
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                           <div className="field" style={{ marginBottom: 0 }}>
-                            <label className="field-label">最多容错次数</label>
+                            <label className="field-label">{L('最多容错次数', 'Max Failures')}</label>
                             <input
                               className="input"
                               type="number"
@@ -2680,7 +3158,7 @@ export default function SettingsDrawer({
                             />
                           </div>
                           <div className="field" style={{ marginBottom: 0 }}>
-                            <label className="field-label">失败冷却（分钟）</label>
+                            <label className="field-label">{L('失败冷却（分钟）', 'Cooldown (min)')}</label>
                             <input
                               className="input"
                               type="number"
@@ -2699,12 +3177,21 @@ export default function SettingsDrawer({
 
               {/* 5-Layer Anti-Spam Shield Toggles */}
               <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
-                <div className="field-label" style={{ marginBottom: 6 }}>🛡️ 五层智能反广告护盾</div>
+                <div className="field-label" style={{ marginBottom: 6 }}>
+                  🛡️ {L('五层智能反广告护盾', '5-Layer Anti-Spam Shield')}
+                </div>
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>CAS 全球反垃圾黑名单联防</div>
-                    <div className="row-desc wrap">陌生人首次联系查 api.cas.chat（KV 缓存），命中已知协议号直接静默拦截</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>
+                      {L('CAS 全球反垃圾黑名单联防', 'CAS Global Anti-Spam Blacklist')}
+                    </div>
+                    <div className="row-desc wrap">
+                      {L(
+                        '陌生人首次联系查 api.cas.chat（KV 缓存），命中已知协议号直接静默拦截',
+                        'Checks api.cas.chat on first contact (KV cached) and silently drops known spam accounts'
+                      )}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -2717,8 +3204,15 @@ export default function SettingsDrawer({
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>拦截未验证首条图片 / 广告海报</div>
-                    <div className="row-desc wrap">防 USDT/赌场/机场纯图广告：未验证发图不转发，必须先过验证再发图</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>
+                      {L('拦截未验证首条图片 / 广告海报', 'Block Unverified First-Message Media')}
+                    </div>
+                    <div className="row-desc wrap">
+                      {L(
+                        '防 USDT/赌场/机场纯图广告：未验证发图不转发，必须先过验证再发图',
+                        'Prevents image-only spam flyers: strangers must pass verification before sending media'
+                      )}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -2733,22 +3227,25 @@ export default function SettingsDrawer({
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>高危广告自动升级 CF Turnstile</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>
+                      {L('高危广告自动升级强验证', 'Auto-Escalate High-Risk Spam')}
+                    </div>
                     <div className="row-desc wrap">
                       {draft.pmBot.turnstileReady
-                        ? '检测到转发、外链、首条图片、零宽混淆或广告昵称自动拉高验证等级'
-                        : '需先在 Cloudflare 环境变量配置 TURNSTILE_SITE_KEY 与 TURNSTILE_SECRET 后生效'}
+                        ? L(
+                            '检测到转发、外链、首条图片、零宽混淆或广告昵称自动升级为 CF Turnstile 核验',
+                            'Forwards, external links, first-message media, or obfuscated text automatically escalate to CF Turnstile'
+                          )
+                        : L(
+                            '检测到转发、外链、首条图片、零宽混淆或广告昵称自动升级为本地曲线缺口拖拽（免 Key；配好 Turnstile 密钥后自动切至 Turnstile）',
+                            'Forwards, external links, first-message media, or obfuscation automatically escalate to Curve Drag (switches to Turnstile once configured)'
+                          )}
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={!draft.pmBot.turnstileReady}
-                    className={`switch ${draft.pmBot.turnstileReady && draft.pmBot.smartEscalation !== false ? 'on' : ''}`}
-                    style={!draft.pmBot.turnstileReady ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
-                    onClick={() => {
-                      if (!draft.pmBot.turnstileReady) return;
-                      updateField('pmBot', 'smartEscalation', draft.pmBot.smartEscalation === false);
-                    }}
+                    className={`switch ${draft.pmBot.smartEscalation !== false ? 'on' : ''}`}
+                    onClick={() => updateField('pmBot', 'smartEscalation', draft.pmBot.smartEscalation === false)}
                   >
                     <span className="switch-knob" />
                   </button>
@@ -2756,9 +3253,12 @@ export default function SettingsDrawer({
 
                 <div className="list-row">
                   <div className="row-main">
-                    <div className="row-title" style={{ fontSize: 13 }}>蜜罐防盲点陷阱</div>
+                    <div className="row-title" style={{ fontSize: 13 }}>{L('蜜罐防盲点陷阱', 'Anti-Script Honeypot Trap')}</div>
                     <div className="row-desc wrap">
-                      在验证题底部埋设「防脚本陷阱」按钮，默认进入冷却锁定（避免真人手滑或眼花被永久失联）
+                      {L(
+                        '在验证题底部埋设「防脚本陷阱」按钮，默认进入冷却锁定（避免真人手滑或眼花被永久失联）',
+                        'Adds a decoy trap button below verification challenges; defaults to cooldown so accidental human taps aren’t permanently locked out'
+                      )}
                     </div>
                   </div>
                   <button
@@ -2773,8 +3273,8 @@ export default function SettingsDrawer({
                 {draft.pmBot.enableHoneypot !== false && (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6, marginBottom: 4 }}>
                     {[
-                      { id: 'cooldown', label: '⏳ 冷却锁定（推荐 · 防真人误触）' },
-                      { id: 'ban', label: '🚫 直接拉黑（可在访客列表解封）' },
+                      { id: 'cooldown', label: L('⏳ 冷却锁定（推荐 · 防真人误触）', '⏳ Cooldown Lock (Recommended)') },
+                      { id: 'ban', label: L('🚫 直接拉黑（可在访客列表解封）', '🚫 Instant Ban (reversible in Visitors)') },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -2799,9 +3299,14 @@ export default function SettingsDrawer({
                     <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                       <div className="list-row" style={{ paddingTop: 0 }}>
                         <div className="row-main">
-                          <div className="row-title" style={{ fontSize: 13 }}>🛡️ 新访客观察期</div>
+                          <div className="row-title" style={{ fontSize: 13 }}>
+                            🛡️ {L('新访客观察期', 'New-Visitor Probation Queue')}
+                          </div>
                           <div className="row-desc wrap">
-                            刚通过验证的访客，前几条消息如果带链接、@用户名、联系方式或是转发的，会先扣下等你审核，不会丢失。
+                            {L(
+                              '刚通过验证的访客，前几条消息如果带链接、@用户名、联系方式或是转发的，会先扣下等你审核，不会丢失。',
+                              'Holds early messages from newly verified visitors containing links, @mentions, contacts, or forwards for your approval.'
+                            )}
                           </div>
                         </div>
                         <button
@@ -2826,7 +3331,7 @@ export default function SettingsDrawer({
                         >
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                             <div className="field" style={{ marginBottom: 0 }}>
-                              <label className="field-label">观察条数（1–20 条）</label>
+                              <label className="field-label">{L('观察条数（1–20 条）', 'Messages (1–20)')}</label>
                               <input
                                 className="input"
                                 type="number"
@@ -2841,7 +3346,7 @@ export default function SettingsDrawer({
                               />
                             </div>
                             <div className="field" style={{ marginBottom: 0 }}>
-                              <label className="field-label">观察时长（1–168 小时）</label>
+                              <label className="field-label">{L('观察时长（1–168 小时）', 'Duration (1–168 hrs)')}</label>
                               <input
                                 className="input"
                                 type="number"
@@ -2857,7 +3362,9 @@ export default function SettingsDrawer({
                             </div>
                           </div>
                           <div className="field" style={{ marginBottom: 0 }}>
-                            <label className="field-label">链接白名单域名（每行一个，自动匹配子域名）</label>
+                            <label className="field-label">
+                              {L('链接白名单域名（每行一个，自动匹配子域名）', 'Allowlisted Domains (one per line, includes subdomains)')}
+                            </label>
                             <textarea
                               className="textarea"
                               rows={2}
@@ -2871,7 +3378,7 @@ export default function SettingsDrawer({
                                   .filter(Boolean);
                                 updateProbation({ allowDomains: parsed });
                               }}
-                              placeholder={'例如：\ngithub.com\nexample.com'}
+                              placeholder={L('例如：\ngithub.com\nexample.com', 'e.g.\ngithub.com\nexample.com')}
                             />
                           </div>
                         </div>
@@ -2883,7 +3390,7 @@ export default function SettingsDrawer({
                 <div className="field" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                   <div className="kw-field-head">
                     <label className="field-label" style={{ marginBottom: 0 }}>
-                      广告屏蔽关键词（自动去零宽/全角/同形字混淆）
+                      {L('广告屏蔽关键词（自动去零宽/全角/同形字混淆）', 'Blocked Spam Keywords (auto de-obfuscation)')}
                     </label>
                     {Boolean((draft.pmBot.blockedKeywords || '').trim()) && (
                       <button
@@ -2892,10 +3399,10 @@ export default function SettingsDrawer({
                         onClick={() => {
                           updateField('pmBot', 'blockedKeywords', '');
                           haptic('light');
-                          onToast('已清空屏蔽关键词（记得点击保存生效）');
+                          onToast(L('已清空屏蔽关键词（记得点击保存生效）', 'Cleared blocked keywords (remember to save)'));
                         }}
                       >
-                        清空全部
+                        {L('清空全部', 'Clear All')}
                       </button>
                     )}
                   </div>
@@ -2904,10 +3411,11 @@ export default function SettingsDrawer({
                     {KEYWORD_PRESET_GROUPS.map((group) => {
                       const rawKw = draft.pmBot.blockedKeywords || '';
                       const allAdded = group.keywords.every((kw) => hasBlockedKeyword(rawKw, kw));
+                      const groupLabel = isEn ? group.labelEn || group.label : group.label;
                       return (
                         <div className="kw-preset-group" key={group.id}>
                           <div className="kw-preset-group-head">
-                            <span className="kw-preset-group-label">{group.label}</span>
+                            <span className="kw-preset-group-label">{groupLabel}</span>
                             <button
                               type="button"
                               className={`kw-preset-group-add ${allAdded ? 'remove' : ''}`}
@@ -2917,7 +3425,12 @@ export default function SettingsDrawer({
                                   updateField('pmBot', 'blockedKeywords', res.value);
                                   haptic('light');
                                   if (res.removedCount > 0) {
-                                    onToast(`已移除「${group.label}」${res.removedCount} 个词`);
+                                    onToast(
+                                      L(
+                                        `已移除「${groupLabel}」${res.removedCount} 个词`,
+                                        `Removed ${res.removedCount} keyword(s) from ${groupLabel}`
+                                      )
+                                    );
                                   }
                                   return;
                                 }
@@ -2925,13 +3438,23 @@ export default function SettingsDrawer({
                                 updateField('pmBot', 'blockedKeywords', res.value);
                                 haptic('light');
                                 if (res.truncated) {
-                                  onToast(`已达 ${BLOCKED_KEYWORD_MAX_LENGTH} 字符上限，仅添加部分预设词`);
+                                  onToast(
+                                    L(
+                                      `已达 ${BLOCKED_KEYWORD_MAX_LENGTH} 字符上限，仅添加部分预设词`,
+                                      `Reached ${BLOCKED_KEYWORD_MAX_LENGTH}-char limit; partially added`
+                                    )
+                                  );
                                 } else if (res.addedCount > 0) {
-                                  onToast(`已添加「${group.label}」${res.addedCount} 个词`);
+                                  onToast(
+                                    L(
+                                      `已添加「${groupLabel}」${res.addedCount} 个词`,
+                                      `Added ${res.addedCount} keyword(s) from ${groupLabel}`
+                                    )
+                                  );
                                 }
                               }}
                             >
-                              {allAdded ? '移除整组' : '+ 整组添加'}
+                              {allAdded ? L('移除整组', 'Remove Group') : L('+ 整组添加', '+ Add Group')}
                             </button>
                           </div>
                           <div className="kw-preset-pills">
@@ -2946,7 +3469,12 @@ export default function SettingsDrawer({
                                   onClick={() => {
                                     const res = toggleBlockedKeyword(rawKw, kw, BLOCKED_KEYWORD_MAX_LENGTH);
                                     if (res.truncated) {
-                                      onToast(`已达 ${BLOCKED_KEYWORD_MAX_LENGTH} 字符上限，无法继续添加`);
+                                      onToast(
+                                        L(
+                                          `已达 ${BLOCKED_KEYWORD_MAX_LENGTH} 字符上限，无法继续添加`,
+                                          `Reached ${BLOCKED_KEYWORD_MAX_LENGTH}-char limit`
+                                        )
+                                      );
                                       return;
                                     }
                                     updateField('pmBot', 'blockedKeywords', res.value);
@@ -2969,10 +3497,16 @@ export default function SettingsDrawer({
                     maxLength={BLOCKED_KEYWORD_MAX_LENGTH}
                     value={draft.pmBot.blockedKeywords || ''}
                     onChange={(e) => updateField('pmBot', 'blockedKeywords', e.target.value)}
-                    placeholder="逗号或换行分隔，可点上方预设快速加入，或手动填写广告特有短语"
+                    placeholder={L(
+                      '逗号或换行分隔，可点上方预设快速加入，或手动填写广告特有短语',
+                      'Comma or newline separated; tap presets above or type ad-specific phrases'
+                    )}
                   />
                   <div className="row-desc wrap" style={{ marginTop: 6 }}>
-                    命中的消息会被直接丢弃，你和对方都不会收到提示。建议只添加广告特有的短语；熟人可设为永久信任，不受关键词限制。
+                    {L(
+                      '命中的消息会被直接丢弃，你和对方都不会收到提示。建议只添加广告特有的短语；熟人可设为永久信任，不受关键词限制。',
+                      'Matched messages are silently dropped with no notice. Only add ad-specific phrases; Trusted visitors bypass keyword filtering.'
+                    )}
                   </div>
                 </div>
               </div>
@@ -2984,23 +3518,33 @@ export default function SettingsDrawer({
         {section === 'welcome' && (
           <>
             <div className="card">
-              <div className="field-label" style={{ marginBottom: 8 }}>👋 进门欢迎引导与面板入口</div>
+              <div className="field-label" style={{ marginBottom: 8 }}>
+                👋 {L('进门欢迎引导与面板入口', 'Welcome Greeting & Entry Controls')}
+              </div>
 
               <div className="field">
-                <label className="field-label">主人欢迎 / 引导语</label>
+                <label className="field-label">{L('主人欢迎 / 引导语', 'Welcome / Greeting Text')}</label>
                 <textarea
                   className="textarea"
                   value={draft.pmBot.welcomeText}
                   onChange={(e) => updateField('pmBot', 'welcomeText', e.target.value)}
-                  placeholder="例如：你好呀 🌸 点击下方「开始」完成简单验证后，即可直接打字联系我。"
+                  placeholder={L(
+                    '例如：你好呀 🌸 点击下方「开始」完成简单验证后，即可直接打字联系我。',
+                    'e.g. Hi 🌸 Tap Start below to complete a quick check and message me directly.'
+                  )}
                 />
               </div>
 
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title" style={{ fontSize: 13 }}>同步欢迎语到机器人顶部介绍框（推荐）</div>
+                  <div className="row-title" style={{ fontSize: 13 }}>
+                    {L('同步欢迎语到机器人顶部介绍框（推荐）', 'Sync Greeting to Bot Pre-Start Description (Recommended)')}
+                  </div>
                   <div className="row-desc wrap">
-                    开启后保存设置会自动更新 Telegram 机器人的官方介绍文字，陌生人点开聊天窗、还没按「开始」时就能直接在屏幕中央看到上面的引导语
+                    {L(
+                      '开启后保存设置会自动更新 Telegram 机器人的官方介绍文字，陌生人点开聊天窗、还没按「开始」时就能直接在屏幕中央看到上面的引导语',
+                      'Automatically updates the bot’s Telegram description on save so newcomers see your greeting before tapping Start'
+                    )}
                   </div>
                 </div>
                 <button
@@ -3025,8 +3569,8 @@ export default function SettingsDrawer({
                   }}
                 >
                   <span className="update-collapse-title">
-                    <span>⚙️ 更多欢迎配图与入口开关</span>
-                    <span className="update-collapse-badge">配图 / 左下角按钮 / 资料卡头像</span>
+                    <span>⚙️ {L('更多欢迎配图与入口开关', 'More Welcome & Entry Options')}</span>
+                    <span className="update-collapse-badge">{L('配图 / 左下角按钮 / 资料卡头像', 'Image / Menu / Avatar')}</span>
                   </span>
                   {welcomeAdvancedOpen ? (
                     <ChevronDown size={15} style={{ flexShrink: 0 }} />
@@ -3038,7 +3582,9 @@ export default function SettingsDrawer({
                 {welcomeAdvancedOpen && (
                   <div style={{ marginTop: 10 }}>
                     <div className="field">
-                      <label className="field-label">可选：/start 欢迎配图链接（https:// 图床直链，留空不发图）</label>
+                      <label className="field-label">
+                        {L('可选：/start 欢迎配图链接（https:// 图床直链，留空不发图）', 'Optional /start Welcome Image URL (https://; blank = text only)')}
+                      </label>
                       <input
                         className="input"
                         value={draft.pmBot.welcomeImageUrl || ''}
@@ -3046,15 +3592,28 @@ export default function SettingsDrawer({
                         placeholder="https://example.com/welcome.jpg"
                       />
                       <div className="row-desc wrap" style={{ marginTop: 5 }}>
-                        💡 小贴士：若还想在陌生人未按「开始」前的介绍框顶部展示固定封面图，在 <code>@BotFather</code> → <code>Edit Bot</code> → <code>Edit Description Picture</code> 上传一张图片即可永久显示。
+                        {isEn ? (
+                          <>
+                            💡 Tip: To also show a cover image above the pre-Start box, upload one via <code>@BotFather</code> → <code>Edit Bot</code> → <code>Edit Description Picture</code>.
+                          </>
+                        ) : (
+                          <>
+                            💡 小贴士：若还想在陌生人未按「开始」前的介绍框顶部展示固定封面图，在 <code>@BotFather</code> → <code>Edit Bot</code> → <code>Edit Description Picture</code> 上传一张图片即可永久显示。
+                          </>
+                        )}
                       </div>
                     </div>
 
                     <div className="list-row" style={{ marginTop: 6, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
                       <div className="row-main">
-                        <div className="row-title" style={{ fontSize: 13 }}>点 /start 时展示欢迎引导语</div>
+                        <div className="row-title" style={{ fontSize: 13 }}>
+                          {L('点 /start 时展示欢迎引导语', 'Show Greeting on /start')}
+                        </div>
                         <div className="row-desc wrap">
-                          陌生人点「开始」会立即弹出人机验证（开启本项时验证题上方会附带你的欢迎语；关闭则直接弹出纯净验证题）
+                          {L(
+                            '陌生人点「开始」会立即弹出人机验证（开启本项时验证题上方会附带你的欢迎语；关闭则直接弹出纯净验证题）',
+                            'Includes your greeting above the verification prompt when strangers tap Start; turn off for verification only'
+                          )}
                         </div>
                       </div>
                       <button
@@ -3068,9 +3627,14 @@ export default function SettingsDrawer({
 
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title" style={{ fontSize: 13 }}>验证通过后附带「查看个人面板」按钮</div>
+                        <div className="row-title" style={{ fontSize: 13 }}>
+                          {L('验证通过后附带「查看个人面板」按钮', 'Attach "Open Panel" Button After Verification')}
+                        </div>
                         <div className="row-desc wrap">
-                          验证通过提示「现在可以打字给主人发消息了」下方是否附带个人面板入口按钮（纯私聊党可关闭）
+                          {L(
+                            '验证通过提示「现在可以打字给主人发消息了」下方是否附带个人面板入口按钮（纯私聊党可关闭）',
+                            'Shows a button to open your card right under the verification-passed message'
+                          )}
                         </div>
                       </div>
                       <button
@@ -3086,9 +3650,14 @@ export default function SettingsDrawer({
 
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title" style={{ fontSize: 13 }}>聊天框左下角显示「个人面板」按钮</div>
+                        <div className="row-title" style={{ fontSize: 13 }}>
+                          {L('聊天框左下角显示「个人面板」按钮', 'Show Bottom-Left Mini App Menu Button')}
+                        </div>
                         <div className="row-desc wrap">
-                          关闭并保存后，左下角将恢复为普通命令菜单（隐藏面板入口；站长随时发 /panel 仍可打开面板后台）
+                          {L(
+                            '关闭并保存后，左下角将恢复为普通命令菜单（隐藏面板入口；站长随时发 /panel 仍可打开面板后台）',
+                            'When off, reverts to Telegram’s standard command menu (owners can still send /panel anytime)'
+                          )}
                         </div>
                       </div>
                       <button
@@ -3104,9 +3673,14 @@ export default function SettingsDrawer({
 
                     <div className="list-row">
                       <div className="row-main">
-                        <div className="row-title" style={{ fontSize: 13 }}>话题访客资料卡附带对方头像</div>
+                        <div className="row-title" style={{ fontSize: 13 }}>
+                          {L('话题访客资料卡附带对方头像', 'Include Visitor Avatar in Forum Topic Cards')}
+                        </div>
                         <div className="row-desc wrap">
-                          开启后，新建话题及 /info 资料卡将附带访客 TG 头像大图（点击卡片昵称亦可直达资料页）
+                          {L(
+                            '开启后，新建话题及 /info 资料卡将附带访客 TG 头像大图（点击卡片昵称亦可直达资料页）',
+                            'Attaches the visitor’s Telegram profile photo to new topic cards and /info'
+                          )}
                         </div>
                       </div>
                       <button
@@ -3123,13 +3697,20 @@ export default function SettingsDrawer({
             </div>
 
             <div className="card">
-              <div className="field-label" style={{ marginBottom: 6 }}>💬 自动回复与关键词回复</div>
+              <div className="field-label" style={{ marginBottom: 6 }}>
+                💬 {L('自动回复与关键词回复', 'Auto-Reply & Keyword Rules')}
+              </div>
 
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title" style={{ fontSize: 13 }}>收到消息自动回复（忙碌 / 离线提示）</div>
+                  <div className="row-title" style={{ fontSize: 13 }}>
+                    {L('收到消息自动回复（忙碌 / 离线提示）', 'Auto-Reply on Incoming Messages (Busy / Away)')}
+                  </div>
                   <div className="row-desc wrap">
-                    访客通过验证发消息时自动回复一条回执，按冷却间隔防刷屏（命中关键词规则时不会重复触发）
+                    {L(
+                      '访客通过验证发消息时自动回复一条回执，按冷却间隔防刷屏（命中关键词规则时不会重复触发）',
+                      'Sends an automatic receipt to verified visitors with cooldown protection (skipped when a keyword rule matches)'
+                    )}
                   </div>
                 </div>
                 <button
@@ -3152,16 +3733,21 @@ export default function SettingsDrawer({
                   }}
                 >
                   <div className="field" style={{ marginBottom: 8 }}>
-                    <label className="field-label">自动回复内容</label>
+                    <label className="field-label">{L('自动回复内容', 'Auto-Reply Message')}</label>
                     <textarea
                       className="textarea"
                       value={draft.pmBot.autoReplyText ?? ''}
                       onChange={(e) => updateField('pmBot', 'autoReplyText', e.target.value)}
-                      placeholder="例如：已收到您的消息 🌸 看到后会第一时间回复，请稍等片刻～"
+                      placeholder={L(
+                        '例如：已收到您的消息 🌸 看到后会第一时间回复，请稍等片刻～',
+                        'e.g. Message received 🌸 I will reply as soon as I see it!'
+                      )}
                     />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label className="field-label">同一访客冷却间隔（分钟，1–1440，避免连发消息反复回执）</label>
+                    <label className="field-label">
+                      {L('同一访客冷却间隔（分钟，1–1440，避免连发消息反复回执）', 'Per-Visitor Cooldown (1–1440 min)')}
+                    </label>
                     <input
                       className="input"
                       type="number"
@@ -3197,7 +3783,10 @@ export default function SettingsDrawer({
                   }}
                 >
                   <span style={{ fontSize: 12, fontWeight: 700 }}>
-                    🎯 关键词自动回复（{(draft.pmBot.keywordReplies || []).length} / 50 条）
+                    🎯 {L(
+                      `关键词自动回复（${(draft.pmBot.keywordReplies || []).length} / 50 条）`,
+                      `Keyword Auto-Replies (${(draft.pmBot.keywordReplies || []).length} / 50)`
+                    )}
                   </span>
                   <button
                     type="button"
@@ -3212,11 +3801,14 @@ export default function SettingsDrawer({
                       }
                     }}
                   >
-                    <Plus size={13} /> {showKeywordAdder ? '收起' : '添加规则'}
+                    <Plus size={13} /> {showKeywordAdder ? L('收起', 'Close') : L('添加规则', 'Add Rule')}
                   </button>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8, lineHeight: 1.5 }}>
-                  仅对通过验证的访客生效（不区分大小写，多个关键词用逗号或换行分隔，按顺序命中第一条）。
+                  {L(
+                    '仅对通过验证的访客生效（不区分大小写，多个关键词用逗号或换行分隔，按顺序命中第一条）。',
+                    'Applies only to verified visitors (case-insensitive; separate keywords with commas or newlines; first match wins).'
+                  )}
                 </div>
 
                 {showKeywordAdder && (
@@ -3230,19 +3822,21 @@ export default function SettingsDrawer({
                     }}
                   >
                     <div className="field" style={{ marginBottom: 8 }}>
-                      <label className="field-label">触发关键词（逗号 / 换行 / | 分隔）</label>
+                      <label className="field-label">
+                        {L('触发关键词（逗号 / 换行 / | 分隔）', 'Trigger Keywords (comma / newline / | separated)')}
+                      </label>
                       <input
                         className="input"
                         value={kwInput}
                         onChange={(e) => setKwInput(e.target.value)}
-                        placeholder="例如：友链, 交换友链, 博客链接"
+                        placeholder={L('例如：友链, 交换友链, 博客链接', 'e.g. blogroll, collab, pricing')}
                       />
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                       {[
-                        { id: 'contains', label: '包含匹配（推荐）' },
-                        { id: 'exact', label: '精确匹配' },
+                        { id: 'contains', label: L('包含匹配（推荐）', 'Contains (Recommended)') },
+                        { id: 'exact', label: L('精确匹配', 'Exact Match') },
                       ].map((opt) => (
                         <button
                           key={opt.id}
@@ -3257,19 +3851,26 @@ export default function SettingsDrawer({
                     </div>
 
                     <div className="field" style={{ marginBottom: 8 }}>
-                      <label className="field-label">自动回复内容</label>
+                      <label className="field-label">{L('自动回复内容', 'Reply Message')}</label>
                       <textarea
                         className="textarea"
                         value={kwReply}
                         onChange={(e) => setKwReply(e.target.value)}
-                        placeholder="例如：欢迎互换友链！请直接发我你的站名、链接和头像～"
+                        placeholder={L(
+                          '例如：欢迎互换友链！请直接发我你的站名、链接和头像～',
+                          'e.g. Happy to exchange links! Please send your site name and URL.'
+                        )}
                       />
                     </div>
 
                     <div className="list-row" style={{ marginBottom: 8 }}>
                       <div className="row-main">
-                        <div className="row-title" style={{ fontSize: 12 }}>命中后同时转发给站长</div>
-                        <div className="row-desc wrap">关闭则仅向访客自动回复，不打扰通知群</div>
+                        <div className="row-title" style={{ fontSize: 12 }}>
+                          {L('命中后同时转发给站长', 'Also Forward Message to Owner')}
+                        </div>
+                        <div className="row-desc wrap">
+                          {L('关闭则仅向访客自动回复，不打扰通知群', 'Turn off to auto-reply silently without notifying you')}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -3287,7 +3888,7 @@ export default function SettingsDrawer({
                         style={{ flex: 1 }}
                         onClick={handleSaveKeywordRule}
                       >
-                        {editingKeywordId ? '保存修改' : '加入规则列表'}
+                        {editingKeywordId ? L('保存修改', 'Update Rule') : L('加入规则列表', 'Add Rule')}
                       </button>
                       {editingKeywordId && (
                         <button
@@ -3298,7 +3899,7 @@ export default function SettingsDrawer({
                             setShowKeywordAdder(false);
                           }}
                         >
-                          取消
+                          {L('取消', 'Cancel')}
                         </button>
                       )}
                     </div>
@@ -3307,7 +3908,10 @@ export default function SettingsDrawer({
 
                 {(draft.pmBot.keywordReplies || []).length === 0 && !showKeywordAdder && (
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', padding: '6px 0' }}>
-                    暂无关键词规则，点右上角「添加规则」即可配置常见问题秒回 ✨
+                    {L(
+                      '暂无关键词规则，点右上角「添加规则」即可配置常见问题秒回 ✨',
+                      'No keyword rules yet — tap "Add Rule" above for instant FAQ replies ✨'
+                    )}
                   </div>
                 )}
 
@@ -3325,10 +3929,10 @@ export default function SettingsDrawer({
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minWidth: 0 }}>
                         <span className="pill rose" style={{ fontSize: 10, padding: '2px 7px' }}>
-                          {rule.matchMode === 'exact' ? '精确' : '包含'}
+                          {rule.matchMode === 'exact' ? L('精确', 'Exact') : L('包含', 'Contains')}
                         </span>
                         <span className="pill" style={{ fontSize: 10, padding: '2px 7px' }}>
-                          {rule.forwardToAdmin !== false ? '转发站长' : '静默直回'}
+                          {rule.forwardToAdmin !== false ? L('转发站长', 'Forward') : L('静默直回', 'Silent')}
                         </span>
                         <span style={{ fontSize: 12, fontWeight: 700, wordBreak: 'break-all' }}>
                           {rule.keywords}
@@ -3341,13 +3945,13 @@ export default function SettingsDrawer({
                           style={{ cursor: 'pointer', fontSize: 10, padding: '2px 7px' }}
                           onClick={() => handleEditKeywordRule(rule)}
                         >
-                          编辑
+                          {L('编辑', 'Edit')}
                         </button>
                         <button
                           type="button"
                           className={`switch ${rule.enabled !== false ? 'on' : ''}`}
                           style={{ transform: 'scale(0.82)' }}
-                          title={rule.enabled !== false ? '已启用' : '已暂停'}
+                          title={rule.enabled !== false ? L('已启用', 'Enabled') : L('已暂停', 'Paused')}
                           onClick={() =>
                             updateField(
                               'pmBot',
@@ -3363,7 +3967,7 @@ export default function SettingsDrawer({
                         <button
                           type="button"
                           className="icon-btn"
-                          title="删除规则"
+                          title={L('删除规则', 'Delete rule')}
                           onClick={() => {
                             if (editingKeywordId === rule.id) {
                               resetKeywordForm();
@@ -3400,9 +4004,14 @@ export default function SettingsDrawer({
             <div className="card">
               <div className="list-row">
                 <div className="row-main">
-                  <div className="row-title" style={{ fontSize: 13 }}>🎁 群签到与积分徽章模式（社区群可选）</div>
+                  <div className="row-title" style={{ fontSize: 13 }}>
+                    🎁 {L('群签到与积分徽章模式（社区群可选）', 'Group Check-in & Badges Mode (Optional)')}
+                  </div>
                   <div className="row-desc wrap">
-                    个人名片默认关闭；开启后支持群员每日 /checkin 签到、连签奖励、等级与徽章墙
+                    {L(
+                      '个人名片默认关闭；开启后支持群员每日 /checkin 签到、连签奖励、等级与徽章墙',
+                      'Off by default for personal cards; enables /checkin, streaks, levels & badges for community groups'
+                    )}
                   </div>
                 </div>
                 <button
@@ -3415,9 +4024,35 @@ export default function SettingsDrawer({
               </div>
 
               {draft.community.enableCheckin && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
+                <>
+                  <div className="list-row" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                    <div className="row-main">
+                      <div className="row-title" style={{ fontSize: 13 }}>
+                        🏅 {L('展示成就徽章墙', 'Show Achievement Badges')}
+                      </div>
+                      <div className="row-desc wrap">
+                        {L(
+                          '开启后以高定矢量珐琅徽章 + 实时解锁进度展示；觉得不需要可单独隐藏，不影响签到与积分',
+                          'Displays 8 theme-adaptive enamel badges with live progress; hiding won’t affect points'
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={draft.community.showBadges !== false}
+                      className={`switch ${draft.community.showBadges !== false ? 'on' : ''}`}
+                      onClick={() =>
+                        updateField('community', 'showBadges', !(draft.community.showBadges !== false))
+                      }
+                    >
+                      <span className="switch-knob" />
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12 }}>
                   <div className="field">
-                    <label className="field-label">每日最低积分</label>
+                    <label className="field-label">{L('每日最低积分', 'Min Daily Points')}</label>
                     <input
                       className="input"
                       type="number"
@@ -3426,7 +4061,7 @@ export default function SettingsDrawer({
                     />
                   </div>
                   <div className="field">
-                    <label className="field-label">每日最高积分</label>
+                    <label className="field-label">{L('每日最高积分', 'Max Daily Points')}</label>
                     <input
                       className="input"
                       type="number"
@@ -3435,7 +4070,7 @@ export default function SettingsDrawer({
                     />
                   </div>
                   <div className="field">
-                    <label className="field-label">连签每日递增奖励</label>
+                    <label className="field-label">{L('连签每日递增奖励', 'Daily Streak Bonus')}</label>
                     <input
                       className="input"
                       type="number"
@@ -3444,7 +4079,7 @@ export default function SettingsDrawer({
                     />
                   </div>
                   <div className="field">
-                    <label className="field-label">积分单位名称</label>
+                    <label className="field-label">{L('积分单位名称', 'Points Unit Name')}</label>
                     <input
                       className="input"
                       value={draft.community.currencyName}
@@ -3452,6 +4087,7 @@ export default function SettingsDrawer({
                     />
                   </div>
                 </div>
+                </>
               )}
             </div>
           </>
@@ -3485,20 +4121,23 @@ export default function SettingsDrawer({
                         style={{ fontSize: 11, padding: '2px 8px' }}
                       >
                         {checkingUpdate
-                          ? '检查中…'
+                          ? L('检查中…', 'Checking…')
                           : updateInfo?.hasUpdate
-                            ? `🎉 有新版 v${updateInfo.latestVersion}`
+                            ? L(`🎉 有新版 v${updateInfo.latestVersion}`, `🎉 v${updateInfo.latestVersion} available`)
                             : updateInfo?.ok
-                              ? '✅ 已是最新'
-                              : '未检查'}
+                              ? L('✅ 已是最新', '✅ Up to date')
+                              : L('未检查', 'Unchecked')}
                       </span>
                     </div>
                     <div className="row-desc wrap" style={{ marginTop: 4 }}>
                       {updateInfo?.hasUpdate
-                        ? `新版 v${updateInfo.latestVersion} 已发布，升级保留全部数据`
+                        ? L(
+                            `新版 v${updateInfo.latestVersion} 已发布，升级保留全部数据`,
+                            `v${updateInfo.latestVersion} is out — upgrading preserves all data`
+                          )
                         : updateInfo?.ok
-                          ? '当前已是 GitHub 官方最新版'
-                          : '点击检查 GitHub 官方最新版'}
+                          ? L('当前已是 GitHub 官方最新版', 'Running the latest official release')
+                          : L('点击检查 GitHub 官方最新版', 'Tap to check GitHub for updates')}
                     </div>
                   </div>
                   <button
@@ -3508,7 +4147,7 @@ export default function SettingsDrawer({
                     disabled={checkingUpdate}
                     onClick={() => handleCheckUpdate(true)}
                   >
-                    <RefreshCw size={13} className={checkingUpdate ? 'spin' : ''} /> 检查新版本
+                    <RefreshCw size={13} className={checkingUpdate ? 'spin' : ''} /> {L('检查新版本', 'Check Updates')}
                   </button>
                 </div>
 
@@ -3537,7 +4176,7 @@ export default function SettingsDrawer({
                     className="update-link-item"
                     onClick={() => openExternalUrl(REPO_URL)}
                   >
-                    <Globe size={13} /> 项目主页
+                    <Globe size={13} /> {L('项目主页', 'GitHub Repo')}
                   </button>
                   <span className="update-link-sep" aria-hidden="true" />
                   <button
@@ -3545,7 +4184,7 @@ export default function SettingsDrawer({
                     className="update-link-item"
                     onClick={() => (onOpenWhatsNew ? onOpenWhatsNew() : openExternalUrl(CHANGELOG_URL))}
                   >
-                    <Sparkles size={13} /> 更新日志
+                    <Sparkles size={13} /> {L('更新日志', 'Changelog')}
                   </button>
                 </div>
               </div>
@@ -3563,7 +4202,7 @@ export default function SettingsDrawer({
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                       <span className="row-title" style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Database size={14} /> 数据存储
+                        <Database size={14} /> {L('数据存储', 'Data Storage')}
                       </span>
                       <span
                         className={`pill ${storageStatus.d1Bound ? 'rose' : ''}`}
@@ -3571,18 +4210,32 @@ export default function SettingsDrawer({
                       >
                         {storageStatus.d1Bound
                           ? storageStatus.loaded
-                            ? `D1 · 已迁移 ${storageStatus.done} / ${storageStatus.total} 个访客`
-                            : 'D1 · 读取进度中…'
-                          : 'KV（未绑定 D1）'}
+                            ? L(
+                                `D1 · 已迁移 ${storageStatus.done} / ${storageStatus.total} 个访客`,
+                                `D1 · Migrated ${storageStatus.done} / ${storageStatus.total}`
+                              )
+                            : L('D1 · 读取进度中…', 'D1 · Loading…')
+                          : L('KV（未绑定 D1）', 'KV (D1 not bound)')}
                       </span>
                     </div>
                     <div className="row-desc wrap" style={{ marginTop: 5, lineHeight: 1.5 }}>
                       {storageStatus.d1Bound ? (
                         storageStatus.loaded && storageStatus.finished ? (
-                          '聊天记录与消息映射已由 Cloudflare D1 承载，KV 旧数据原样保留作为备份。'
+                          L(
+                            '聊天记录与消息映射已由 Cloudflare D1 承载，KV 旧数据原样保留作为备份。',
+                            'Chat histories & message maps run on Cloudflare D1; legacy KV records remain intact as backup.'
+                          )
                         ) : (
-                          '老访客打开聊天记录时会自动按需迁移；也可点击右侧「一键迁移」分批搬完（KV 旧数据保留不删）。'
+                          L(
+                            '老访客打开聊天记录时会自动按需迁移；也可点击右侧「一键迁移」分批搬完（KV 旧数据保留不删）。',
+                            'Legacy visitors migrate on demand when opened, or click "Migrate All" to batch-migrate now (KV backup stays untouched).'
+                          )
                         )
+                      ) : isEn ? (
+                        <>
+                          Currently using Workers KV. Bind a D1 database (binding <code>DB</code>, name{' '}
+                          <code>rose-panel-bot</code>) to save daily KV write quota and unlock full-history search & infinite pagination.
+                        </>
                       ) : (
                         <>
                           当前使用 Workers KV 存储，行为与旧版完全一致；绑定 D1 数据库（变量名 <code>DB</code>，库名{' '}
@@ -3602,10 +4255,10 @@ export default function SettingsDrawer({
                     >
                       <RefreshCw size={13} className={migratingStorage || loadingStorage ? 'spin' : ''} />{' '}
                       {migratingStorage
-                        ? `迁移中 (${storageStatus.done}/${storageStatus.total})…`
+                        ? L(`迁移中 (${storageStatus.done}/${storageStatus.total})…`, `Migrating (${storageStatus.done}/${storageStatus.total})…`)
                         : storageStatus.loaded && storageStatus.finished
-                          ? '已全部迁移'
-                          : '一键迁移'}
+                          ? L('已全部迁移', 'All Migrated')
+                          : L('一键迁移', 'Migrate All')}
                     </button>
                   ) : (
                     <button
@@ -3614,7 +4267,7 @@ export default function SettingsDrawer({
                       style={{ flexShrink: 0 }}
                       onClick={() => openExternalUrl(`${REPO_URL}/blob/main/docs/SETUP_GUIDE.md#d1-storage`)}
                     >
-                      <ExternalLink size={13} /> 手动绑定步骤
+                      <ExternalLink size={13} /> {L('手动绑定步骤', 'Bind D1 Guide')}
                     </button>
                   )}
                 </div>
@@ -3639,13 +4292,13 @@ export default function SettingsDrawer({
                 {storageStatus.d1Bound && (
                   <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                     <label className="field-label" style={{ marginBottom: 6 }}>
-                      聊天记录保留时长（D1 自动清理）
+                      {L('聊天记录保留时长（D1 自动清理）', 'Chat Retention Period (D1 Auto-Cleanup)')}
                     </label>
                     <div className="chip-row" style={{ marginBottom: 6 }}>
                       {[
-                        { days: 0, label: '永久保留' },
-                        { days: 365, label: '保留 1 年' },
-                        { days: 180, label: '保留 6 个月' },
+                        { days: 0, label: L('永久保留', 'Forever') },
+                        { days: 365, label: L('保留 1 年', '1 Year') },
+                        { days: 180, label: L('保留 6 个月', '6 Months') },
                       ].map((opt) => {
                         const active = Number(draft.pmBot?.chatRetentionDays || 0) === opt.days;
                         return (
@@ -3665,10 +4318,18 @@ export default function SettingsDrawer({
                     </div>
                     <div className="row-desc wrap" style={{ lineHeight: 1.5 }}>
                       {Number(draft.pmBot?.chatRetentionDays || 0) > 0
-                        ? `每日定时任务将分批清理超过 ${
-                            Number(draft.pmBot?.chatRetentionDays) === 365 ? '1 年' : '6 个月'
-                          } 的 D1 聊天消息与对应链接（单次最多约 2,500 条，历史消息较多时会在几天内自动清完；0 KV 写入，KV 旧备份不删）。若同账号多实例共用 rose-panel-bot 库，请先为各实例配置独立的 database_name。`
-                        : '默认永久保留全部 D1 聊天记录（KV 旧备份始终不删除）；修改后记得点击下方「保存全部设置」。'}
+                        ? L(
+                            `每日定时任务将分批清理超过 ${
+                              Number(draft.pmBot?.chatRetentionDays) === 365 ? '1 年' : '6 个月'
+                            } 的 D1 聊天消息与对应链接（单次最多约 2,500 条，历史消息较多时会在几天内自动清完；0 KV 写入，KV 旧备份不删）。若同账号多实例共用 rose-panel-bot 库，请先为各实例配置独立的 database_name。`,
+                            `Daily cron prunes D1 messages & links older than ${
+                              Number(draft.pmBot?.chatRetentionDays) === 365 ? '1 year' : '6 months'
+                            } in batches (up to ~2,500/run, 0 KV writes, KV backup untouched). Give each Worker its own database_name if running multiple instances.`
+                          )
+                        : L(
+                            '默认永久保留全部 D1 聊天记录（KV 旧备份始终不删除）；修改后记得点击下方「保存全部设置」。',
+                            'Keeps all D1 chat history forever by default (KV backup is never deleted). Tap "Save All Settings" below after changes.'
+                          )}
                     </div>
                   </div>
                 )}
@@ -3683,9 +4344,9 @@ export default function SettingsDrawer({
                 >
                   <span className="update-collapse-title">
                     <GitFork size={14} />
-                    <span>Fork 同步更新</span>
+                    <span>{L('Fork 同步更新', 'Fork Sync Updater')}</span>
                     <span className="update-collapse-badge">
-                      {cleanedFork ? cleanedFork : '仅 Fork 部署'}
+                      {cleanedFork ? cleanedFork : L('仅 Fork 部署', 'Fork deploys only')}
                     </span>
                   </span>
                   {forkCardOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -3694,21 +4355,33 @@ export default function SettingsDrawer({
                 {forkCardOpen && (
                   <div className="update-fork-body">
                     <div className="row-desc wrap" style={{ marginBottom: 10, lineHeight: 1.5 }}>
-                      升级仅同步代码，KV 数据 <b>100% 原样保留</b>；绑定 D1 后聊天数据自动迁移到 D1。
+                      {isEn ? (
+                        <>
+                          Upgrades only sync code — KV data is <b>100% preserved</b>, and D1 auto-migrates chat history when bound.
+                        </>
+                      ) : (
+                        <>
+                          升级仅同步代码，KV 数据 <b>100% 原样保留</b>；绑定 D1 后聊天数据自动迁移到 D1。
+                        </>
+                      )}
                     </div>
 
                     <div className="field">
-                      <label className="field-label">我 Fork 的 GitHub 仓库（owner/repo）</label>
+                      <label className="field-label">
+                        {L('我 Fork 的 GitHub 仓库（owner/repo）', 'Your Forked GitHub Repo (owner/repo)')}
+                      </label>
                       <input
                         className="input"
                         value={updater.forkRepo || ''}
                         onChange={(e) => updateField('updater', 'forkRepo', e.target.value)}
-                        placeholder="例如：yourname/rose-panel-bot"
+                        placeholder={L('例如：yourname/rose-panel-bot', 'e.g. yourname/rose-panel-bot')}
                       />
                     </div>
 
                     <div className="field">
-                      <label className="field-label">GitHub Token（选填 · 仅存自己 KV，留空则手动跳转同步）</label>
+                      <label className="field-label">
+                        {L('GitHub Token（选填 · 仅存自己 KV，留空则手动跳转同步）', 'GitHub Token (optional · stored in your KV; leave blank to sync manually)')}
+                      </label>
                       <input
                         className="input"
                         type="password"
@@ -3716,8 +4389,8 @@ export default function SettingsDrawer({
                         onChange={(e) => updateField('updater', 'githubToken', e.target.value)}
                         placeholder={
                           updater.tokenFromEnv
-                            ? '已通过环境变量 GITHUB_UPDATE_TOKEN 配置'
-                            : 'github_pat_...（不填即可零密钥更新）'
+                            ? L('已通过环境变量 GITHUB_UPDATE_TOKEN 配置', 'Configured via GITHUB_UPDATE_TOKEN secret')
+                            : L('github_pat_...（不填即可零密钥更新）', 'github_pat_... (optional)')
                         }
                       />
                     </div>
@@ -3732,13 +4405,16 @@ export default function SettingsDrawer({
                             disabled={syncingFork || !cleanedFork}
                             onClick={handleSyncFork}
                           >
-                            <Rocket size={14} /> {syncingFork ? '正在同步…' : '一键同步 Fork 并触发云端更新'}
+                            <Rocket size={14} />{' '}
+                            {syncingFork
+                              ? L('正在同步…', 'Syncing…')
+                              : L('一键同步 Fork 并触发云端更新', '1-Click Sync Fork & Deploy')}
                           </button>
                           {cleanedFork && (
                             <button
                               type="button"
                               className="btn btn-subtle btn-sm"
-                              title="前往我的 Fork 点 Sync fork"
+                              title={L('前往我的 Fork 点 Sync fork', 'Open Fork on GitHub')}
                               onClick={() => openExternalUrl(manualSyncUrl)}
                             >
                               <ExternalLink size={13} /> Fork
@@ -3753,7 +4429,9 @@ export default function SettingsDrawer({
                           onClick={() => openExternalUrl(manualSyncUrl)}
                         >
                           <ExternalLink size={14} />{' '}
-                          {cleanedFork ? '前往我的 Fork 点 Sync fork' : '请先填写上方的 Fork 仓库名'}
+                          {cleanedFork
+                            ? L('前往我的 Fork 点 Sync fork', 'Open Fork → Sync fork')
+                            : L('请先填写上方的 Fork 仓库名', 'Enter your Fork repo above first')}
                         </button>
                       )}
                     </div>
@@ -3782,13 +4460,13 @@ export default function SettingsDrawer({
                       onClick={() => setForkAdvancedOpen((prev) => !prev)}
                     >
                       {forkAdvancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                      <span>高级选项与权限说明</span>
+                      <span>{L('高级选项与权限说明', 'Advanced Options & Permissions')}</span>
                     </button>
 
                     {forkAdvancedOpen && (
                       <div className="update-adv-panel">
                         <div className="field" style={{ marginBottom: 8 }}>
-                          <label className="field-label">同步分支名（默认 main）</label>
+                          <label className="field-label">{L('同步分支名（默认 main）', 'Sync Branch (default: main)')}</label>
                           <input
                             className="input"
                             value={updater.branch || 'main'}
@@ -3797,9 +4475,19 @@ export default function SettingsDrawer({
                           />
                         </div>
                         <div className="row-desc wrap" style={{ lineHeight: 1.5 }}>
-                          • <b>零密钥手动更新</b>：打开 Fork 仓库 → 点 <b>Sync fork → Update branch</b>，Cloudflare 约 30 秒重建。<br />
-                          • <b>站内一键同步权限</b>：Fine-grained Token 仅授权当前 Fork 仓库，开启 <code>Contents: Read and write</code>（含 workflow 时再开 <code>Workflows: Read and write</code>）。<br />
-                          • <b>非 Fork 独立副本</b>：无 Sync fork 按钮，请按教程 FAQ Q3 合并上游或重新 Fork。
+                          {isEn ? (
+                            <>
+                              • <b>Zero-token manual sync</b>: Open your Fork → click <b>Sync fork → Update branch</b>; Cloudflare rebuilds in ~30s.<br />
+                              • <b>1-click in-app sync</b>: Grant a Fine-grained Token scoped only to your Fork with <code>Contents: Read and write</code> (plus <code>Workflows: Read and write</code> if updating workflows).<br />
+                              • <b>Non-fork repo copy</b>: Merge upstream manually or re-fork following FAQ Q3.
+                            </>
+                          ) : (
+                            <>
+                              • <b>零密钥手动更新</b>：打开 Fork 仓库 → 点 <b>Sync fork → Update branch</b>，Cloudflare 约 30 秒重建。<br />
+                              • <b>站内一键同步权限</b>：Fine-grained Token 仅授权当前 Fork 仓库，开启 <code>Contents: Read and write</code>（含 workflow 时再开 <code>Workflows: Read and write</code>）。<br />
+                              • <b>非 Fork 独立副本</b>：无 Sync fork 按钮，请按教程 FAQ Q3 合并上游或重新 Fork。
+                            </>
+                          )}
                         </div>
                       </div>
                     )}
@@ -3823,7 +4511,7 @@ export default function SettingsDrawer({
                   openExternalUrl(FEEDBACK_URL);
                 }}
               >
-                💬 意见反馈
+                💬 {L('意见反馈', 'Send Feedback')}
               </button>
             </div>
           </>
@@ -3837,7 +4525,7 @@ export default function SettingsDrawer({
                 settingsBodyRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
               }}
             >
-              <ArrowUp size={14} /> 回到顶部
+              <ArrowUp size={14} /> {L('回到顶部', 'Back to Top')}
             </button>
           </div>
         )}
@@ -3847,7 +4535,11 @@ export default function SettingsDrawer({
           <div className="settings-sheet-footer">
             <button className="btn btn-primary btn-block" disabled={saving} onClick={handleSave}>
               <Check size={16} />{' '}
-              {saving ? '保存中…' : isDirty ? '保存全部设置（有未保存更改）' : '保存全部设置'}
+              {saving
+                ? L('保存中…', 'Saving…')
+                : isDirty
+                  ? L('保存全部设置（有未保存更改）', 'Save All Settings (Unsaved)')
+                  : L('保存全部设置', 'Save All Settings')}
             </button>
           </div>
         )}
