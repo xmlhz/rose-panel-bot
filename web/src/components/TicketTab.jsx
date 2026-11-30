@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import AchievementBadgeIcon from './AchievementBadges.jsx';
 import { Avatar, StubEmblem, TicketEmblem } from './Emblems.jsx';
+import LaunchGuideCard from './LaunchGuideCard.jsx';
 import PetTurntableCard from './PetTurntableCard.jsx';
 import { isPetCompanionEnabled, isTurntableWidgetEnabled } from '../lib/pets.js';
 import { apiRequest } from '../lib/api.js';
@@ -529,7 +530,7 @@ function TicketTab({
         <button
           type="button"
           className="admin-todo-item"
-          onClick={() => onNavigate('visitors')}
+          onClick={() => onNavigate('visitors', { openBlockedLogs: true })}
         >
           <span className="admin-todo-num">{blockedToday || 0}</span>
           <span className="admin-todo-label">{L('今日拦截', 'Blocked')}</span>
@@ -828,92 +829,46 @@ function TicketTab({
                 )}
               </div>
 
-              {isAdmin && (() => {
-                const botUsername = String(bot?.username || '').trim().replace(/^@/, '');
-                const appShortName = String(bot?.appShortName || '').trim().replace(/^\/+|\/+$/g, '');
-                if (!botUsername) return null;
-                const cardShareLink = appShortName
-                  ? buildSourceLink(`https://t.me/${botUsername}/${appShortName}`, 'link', 'app')
-                  : copyShareUrl;
-                const promoLinks = [
-                  {
-                    id: 'site',
-                    label: L('放在个人小站的「联系我」按钮', 'For your site "Contact" button'),
-                    url: buildSourceLink(`https://t.me/${botUsername}`, 'site', 'bot'),
-                  },
-                  {
-                    id: 'channel',
-                    label: L('放在频道简介', 'For your channel bio'),
-                    url: buildSourceLink(`https://t.me/${botUsername}`, 'channel', 'bot'),
-                  },
-                  ...(cardShareLink && cardShareLink !== copyShareUrl
-                    ? [{ id: 'card', label: L('分享名片直链', 'Direct Card Link'), url: cardShareLink }]
-                    : []),
-                ];
-                return (
-                  <div
-                    style={{
-                      marginTop: 14,
-                      paddingTop: 12,
-                      borderTop: '1px solid var(--border)',
+              {isAdmin && (
+                <div
+                  style={{
+                    marginTop: 14,
+                    paddingTop: 12,
+                    borderTop: '1px solid var(--border)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="update-collapse-head"
+                    aria-expanded={showPromoLinks}
+                    onClick={() => {
+                      haptic('light');
+                      setShowPromoLinks((v) => !v);
                     }}
                   >
-                    <button
-                      type="button"
-                      className="update-collapse-head"
-                      aria-expanded={showPromoLinks}
-                      onClick={() => {
-                        haptic('light');
-                        setShowPromoLinks((v) => !v);
-                      }}
-                    >
-                      <span className="update-collapse-title">
-                        <Link2 size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
-                        <span>{L('来源追踪推广链接', 'Referral Tracking Links')}</span>
-                        <span className="update-collapse-badge">{L('仅站长可见', 'Owner only')}</span>
-                      </span>
-                      {showPromoLinks ? (
-                        <ChevronDown size={15} style={{ flexShrink: 0 }} />
-                      ) : (
-                        <ChevronRight size={15} style={{ flexShrink: 0 }} />
-                      )}
-                    </button>
-                    {showPromoLinks && (
-                      <div className="update-fork-body" style={{ marginTop: 8 }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          {promoLinks.map((item) => (
-                            <div key={item.id} className="promo-link-row">
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div className="promo-link-label">{item.label}</div>
-                                <div className="promo-link-url">{item.url}</div>
-                              </div>
-                              <button
-                                type="button"
-                                className="btn btn-soft btn-sm"
-                                style={{ flexShrink: 0 }}
-                                onClick={() => handleCopy(item.url, item.label)}
-                              >
-                                <Copy size={12} /> {L('复制', 'Copy')}
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.55 }}>
-                          {isEn ? (
-                            <>
-                              Replace the text after <code>src_</code> with any channel name (e.g. <code>src_github</code>) to track referrals separately in Visitors.
-                            </>
-                          ) : (
-                            <>
-                              把 <code>src_</code> 后换成任意英文渠道名（如 <code>src_nodeseek</code>），访客页来源统计就会单独归类。
-                            </>
-                          )}
-                        </div>
-                      </div>
+                    <span className="update-collapse-title">
+                      <Link2 size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span>{L('把名片放出去 · 免费号简介文案', 'Put Your Card Out · Free-Account Guide')}</span>
+                      <span className="update-collapse-badge">{L('仅站长可见', 'Owner only')}</span>
+                    </span>
+                    {showPromoLinks ? (
+                      <ChevronDown size={15} style={{ flexShrink: 0 }} />
+                    ) : (
+                      <ChevronRight size={15} style={{ flexShrink: 0 }} />
                     )}
-                  </div>
-                );
-              })()}
+                  </button>
+                  {showPromoLinks && (
+                    <div className="update-fork-body" style={{ marginTop: 8 }}>
+                      <LaunchGuideCard
+                        bot={bot}
+                        copyShareUrl={copyShareUrl}
+                        onToast={onToast}
+                        compact
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

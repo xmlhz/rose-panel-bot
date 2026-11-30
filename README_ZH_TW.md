@@ -5,7 +5,7 @@
 **免建群即可收發私訊、在面板裡直接聊天傳圖的防廣告 Telegram 機器人。**  
 支援手機 / 摺疊螢幕 / iPad / 桌面全端雙欄 · 0.2 秒啟動個人面板 · Cloudflare Workers 免費部署。
 
-✨ **v2.4.0 面板中英雙語介面 · iOS / Android 窄螢幕適配加固 · 本機免 Key 曲線缺口驗證 · 摺疊螢幕 / iPad 原生雙欄**
+✨ **v2.5.0 自訂隨機桌布 · Komari 帳單與 12 格延遲波動條 · 已攔截明細 · 免 TG 會員簡介文案指南**
 
 [![最新版本](https://img.shields.io/github/v/release/mango0114/rose-panel-bot?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&logo=github&logoColor=white&labelColor=2E3136&color=A32952)](https://github.com/mango0114/rose-panel-bot/releases/latest)
 [![Stars](https://img.shields.io/github/stars/mango0114/rose-panel-bot?label=Stars&logo=github&logoColor=white&labelColor=2E3136&color=E56B92)](https://github.com/mango0114/rose-panel-bot/stargazers)
@@ -31,12 +31,12 @@
 ---
 
 <a id="whats-new"></a>
-## <img src="docs/assets/stickers/sparkle.webp" width="22" height="22" align="absmiddle" /> v2.4.0 最近更新
+## <img src="docs/assets/stickers/sparkle.webp" width="22" height="22" align="absmiddle" /> v2.5.0 最近更新
 
-- **全面板中英雙語介面**：涵蓋名片/票根、小站、探針、訪客管理、榜單、設定抽屜、彈窗與分享海報；在「⚙️ 設定 → 名片與外觀」頂部支援 **自動跟隨 Telegram/系統 / 简体中文 / English** 三檔切換並即時預覽，頂欄新增 `EN / 中` 快捷按鈕供訪客隨時本機切換；未修改的內建預設文案自動雙語化，站長自訂文案原樣保留。
-- **iOS / Android 窄螢幕（360px）排版適配加固**：針對安卓小螢幕與 iPhone SE 補齊英文防擠爆與截斷保護（頂欄音樂膠囊自動收縮、4 欄成就徽章與待辦統計格零溢位），首幀同步寫入 `data-lang` 防閃爍。
-- **內聯驗證防併發 & 防刷爆免費 KV（v2.3.1）**：Emoji / 常識題 / 貼圖題庫回調接入原子步驟鎖與計數，重複屏蔽詞刷屏冷卻去重 + D1 原子計數，收緊 `/api/sticker` 與 `/api/avatar` 權限。
-- **本機免 Key 曲線缺口驗證（v2.3.0）**：Workers 本機生成多折缺口曲線 PNG（座標不下發前端、觸控自動上浮避開拇指），未配 CF Turnstile 金鑰時高危廣告也會自動升級至此驗證。
+- **自訂桌布與隨機輪播（`/setbg` + 外連 / 隨機 API）**：私訊傳 `/setbg` 最多存 12 張站內縮圖牆，或貼多行直連 / 隨機桌布介面；預設 `0px` 原圖銳利顯示，探針頂部概覽外框全透明不遮擋桌布，並新增 **`🔀` 一鍵換圖**。
+- **Komari 探針帳單、12 格延遲波動條與具體硬體讀數**：自動辨識免費 / 長期 / 自動續費 / 剩餘價值（預設僅站長可見）、繪製近 1 小時 12 格丟包延遲熱力條（5 分鐘複用快取，0 額外 KV 寫入），並於進度條下方顯示具體核心/負載/記憶體/硬碟讀數。
+- **已攔截明細彈窗 + 免 TG 會員「把名片放出去」指南**：D1 自動升級至 Schema v4，按獨立用戶去重統計攔截並查看最近 20 筆紀錄與 `TG 資料` 入口；分享彈窗與設定頁內建 ≤70 字免費號 `@bot` 簡介文案一鍵複製（無需 Telegram 大會員即可使用）。
+- **寬螢幕液態玻璃頂欄 & 中英雙語（v2.4.0）**：平板/桌面寬螢幕（`≥700px`）自動切換為頂部固定磨砂液態玻璃導覽列；全面板支援中英雙語自動跟隨與頂欄 `EN / 中` 即時切換。
 
 > 更早版本與完整紀錄見 [更新日誌 (CHANGELOG.md)](CHANGELOG.md)。
 
@@ -179,6 +179,12 @@
 
 <a id="faq"></a>
 ## <img src="docs/assets/stickers/ok.webp" width="22" height="22" align="absmiddle" /> 常見問題
+
+<details>
+<summary><b>沒有 Telegram 大會員關不掉主號私訊，部署了還有用嗎？</b></summary>
+
+先說實話：Telegram 的「僅聯絡人/會員可私訊」確實是 Premium 專屬開關，如果拿免費主號頻繁在公開大群發言，同群爬蟲仍能直接私訊主號。但非會員可以**刪掉主號 `@username`、關閉手機號查找與轉發溯源，對外所有公開場合只留 `@你的機器人`**——站外爬蟲找不到你的主號，陌生人必須過五層防廣告盾且雙向聊天全程不暴露主號資訊；同時也能當個人名片、VPS 探針、私密書籤與自動回覆接待台。面板「名片 → 分享」和「⚙️ 設定 → 歡迎與回覆」內已內建一鍵複製範本。
+</details>
 
 <details>
 <summary><b>不建群也能用嗎？</b></summary>

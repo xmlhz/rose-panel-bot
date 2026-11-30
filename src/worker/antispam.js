@@ -33,7 +33,171 @@ const HOMOGLYPH_MAP = {
 const SPAM_STATS_KEY = 'stats:blocked_spam';
 const D1_SPAM_TOTAL_KEY = 'stats:blocked_spam:d1';
 const D1_SPAM_DAILY_PREFIX = 'stats:blocked:d1:';
+const D1_BLOCKED_KV_SYNC_KEY = 'stats:blocked_kv_sync_sig';
+export const BLOCKED_LOG_KEY = 'stats:blocked_log';
+export const MAX_BLOCKED_LOGS = 20;
+export const MAX_KV_BLOCKED_UIDS = 500;
+export const BLOCKED_LOG_COOLDOWN_MS = 60 * 1000;
 export const BLOCKED_DAILY_TTL_SECONDS = 3 * 86400; // 3 days
+
+const VALID_BLOCKED_REASONS = new Set([
+  'cas',
+  'keyword',
+  'honeypot',
+  'curve_fail',
+  'verify_fail',
+  'probation_ban',
+  'edit_guard',
+  'other',
+]);
+
+// Strip ASCII/C1 control chars, Unicode bidi overrides, and zero-width characters from attacker-controlled log fields
+const UNSAFE_LOG_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+export function sanitizeBlockedLogText(raw = '', maxChars = 80) {
+  const cleaned = String(raw || '')
+    .replace(UNSAFE_LOG_CHARS_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxChars) return cleaned;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('')}…`;
+}
+
+function makeBlockedLogId(nowMs) {
+  const tsPart = String(Math.max(0, Math.trunc(nowMs))).padStart(13, '0');
+  const rand = Math.floor(Math.random() * 0xffffff)
+    .toString(16)
+    .padStart(6, '0');
+  return `${tsPart}_${rand}`;
+}
+
+function normalizeBlockedEntry(rawEntry, nowMs) {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  const userObj = rawEntry.user && typeof rawEntry.user === 'object' ? rawEntry.user : null;
+  const rawUid = String(rawEntry.uid ?? userObj?.id ?? '').trim();
+  const uid = /^\d+$/.test(rawUid) ? rawUid : '';
+  const rawName =
+    rawEntry.name ||
+    [userObj?.first_name, userObj?.last_name].filter(Boolean).join(' ') ||
+    '';
+  const rawUsername = String(rawEntry.username ?? userObj?.username ?? '')
+    .trim()
+    .replace(/^@+/, '');
+  const rawReason = String(rawEntry.reason || 'other').trim().toLowerCase();
+  const reason = VALID_BLOCKED_REASONS.has(rawReason) ? rawReason : 'other';
+
+  return {
+    id: rawEntry.id ? sanitizeBlockedLogText(rawEntry.id, 40) : makeBlockedLogId(nowMs),
+    uid,
+    name: sanitizeBlockedLogText(rawName, 48),
+    username: sanitizeBlockedLogText(rawUsername, 40),
+    reason,
+    detail: sanitizeBlockedLogText(rawEntry.detail || '', 48),
+    preview: sanitizeBlockedLogText(rawEntry.preview || '', 80),
+    at: nowMs,
+  };
+}
+
+function normalizeKvBlockedLog(parsed) {
+  if (!parsed || typeof parsed !== 'object') {
+    return { uniqueCount: 0, uids: [], logs: [], capped: false, exists: false };
+  }
+  const uids = Array.isArray(parsed.uids)
+    ? parsed.uids
+        .map((u) => String(u || '').trim())
+        .filter((u, idx, arr) => /^\d+$/.test(u) && arr.indexOf(u) === idx)
+        .slice(0, MAX_KV_BLOCKED_UIDS)
+    : [];
+  const logs = Array.isArray(parsed.logs)
+    ? parsed.logs
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+          id: String(item.id || makeBlockedLogId(Number(item.at) || 0)),
+          uid: /^\d+$/.test(String(item.uid || '')) ? String(item.uid) : '',
+          name: sanitizeBlockedLogText(item.name || '', 48),
+          username: sanitizeBlockedLogText(String(item.username || '').replace(/^@+/, ''), 40),
+          reason: VALID_BLOCKED_REASONS.has(String(item.reason || '')) ? String(item.reason) : 'other',
+          detail: sanitizeBlockedLogText(item.detail || '', 48),
+          preview: sanitizeBlockedLogText(item.preview || '', 80),
+          at: Number.isFinite(Number(item.at)) ? Math.trunc(Number(item.at)) : 0,
+        }))
+        .slice(0, MAX_BLOCKED_LOGS)
+    : [];
+  const rawUnique = Number(parsed.uniqueCount);
+  const uniqueCount = Number.isFinite(rawUnique) && rawUnique >= uids.length ? Math.trunc(rawUnique) : uids.length;
+  return {
+    uniqueCount,
+    uids,
+    logs,
+    capped: Boolean(parsed.capped),
+    exists: true,
+  };
+}
+
+async function readKvBlockedLog(env) {
+  if (!env?.TOPIC_MAP) {
+    return { uniqueCount: 0, uids: [], logs: [], capped: false, exists: false };
+  }
+  try {
+    const raw = await env.TOPIC_MAP.get(BLOCKED_LOG_KEY);
+    if (!raw) return { uniqueCount: 0, uids: [], logs: [], capped: false, exists: false };
+    return normalizeKvBlockedLog(JSON.parse(raw));
+  } catch {
+    return { uniqueCount: 0, uids: [], logs: [], capped: false, exists: false };
+  }
+}
+
+function buildKvSyncSignature(kvLog) {
+  if (!kvLog?.exists) return '';
+  return `${kvLog.uniqueCount}:${kvLog.uids.length}:${kvLog.uids[0] || ''}:${kvLog.logs.length}:${kvLog.logs[0]?.id || ''}:${kvLog.capped ? 1 : 0}`;
+}
+
+async function syncKvBlockedLogToD1(env, kvLog) {
+  if (!env?.DB || !kvLog?.exists) return;
+  if (kvLog.uids.length === 0 && kvLog.logs.length === 0) return;
+
+  const sig = buildKvSyncSignature(kvLog);
+  const metaRow = await env.DB.prepare(`SELECT value FROM meta WHERE key = ?`)
+    .bind(D1_BLOCKED_KV_SYNC_KEY)
+    .first();
+  if (metaRow?.value === sig) return;
+
+  const stmts = [];
+  const fallbackTs = Date.now();
+  for (const uid of kvLog.uids) {
+    const logForUid = kvLog.logs.find((l) => l.uid === uid);
+    const ts = logForUid?.at || fallbackTs;
+    stmts.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO blocked_users (uid, first_blocked_at, last_blocked_at, hit_count)
+         VALUES (?, ?, ?, 1)`
+      ).bind(uid, ts, ts)
+    );
+  }
+  for (const log of kvLog.logs) {
+    stmts.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO blocked_logs (id, uid, name, username, reason, detail, preview, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(log.id, log.uid, log.name, log.username, log.reason, log.detail, log.preview, log.at || fallbackTs)
+    );
+  }
+  stmts.push(
+    env.DB.prepare(
+      `DELETE FROM blocked_logs
+       WHERE seq NOT IN (
+         SELECT seq FROM blocked_logs ORDER BY created_at DESC, seq DESC LIMIT ?
+       )`
+    ).bind(MAX_BLOCKED_LOGS),
+    env.DB.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).bind(D1_BLOCKED_KV_SYNC_KEY, sig)
+  );
+  // Chunk large batches safely (D1 supports large batches, keep <=100 per batch)
+  for (let i = 0; i < stmts.length; i += 80) {
+    await env.DB.batch(stmts.slice(i, i + 80));
+  }
+}
 
 export function getBlockedDateKey(nowDate = new Date(), offsetHours = 8) {
   const safeOffset = Number.isFinite(Number(offsetHours)) ? Number(offsetHours) : 8;
@@ -343,12 +507,29 @@ export function assessProbationRisk(msg = {}, pmBotConfig = {}) {
   };
 }
 
-export async function recordBlockedSpam(env, config = null, nowDate = new Date()) {
+export async function recordBlockedSpam(env, config = null, nowDateOrEntry = new Date(), maybeEntry = null) {
+  let nowDate = new Date();
+  let rawEntry = maybeEntry;
+  if (nowDateOrEntry instanceof Date) {
+    nowDate = nowDateOrEntry;
+  } else if (typeof nowDateOrEntry === 'number' || typeof nowDateOrEntry === 'string') {
+    const parsed = new Date(nowDateOrEntry);
+    nowDate = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  } else if (nowDateOrEntry && typeof nowDateOrEntry === 'object') {
+    rawEntry = nowDateOrEntry;
+    if (nowDateOrEntry.at) {
+      const parsed = new Date(nowDateOrEntry.at);
+      if (!Number.isNaN(parsed.getTime())) nowDate = parsed;
+    }
+  }
+
+  const nowMs = nowDate.getTime();
   const offsetHours = config?.community?.timezoneOffsetHours ?? 8;
   const dateKey = getBlockedDateKey(nowDate, offsetHours);
+  const entry = normalizeBlockedEntry(rawEntry, nowMs);
 
-  // When D1 is bound, write atomic counters to D1 `meta` with ZERO KV writes so spam floods can
-  // never exhaust Cloudflare's free-tier daily KV write quota.
+  // When D1 is bound, write atomic counters + deduplicated blocked user + throttled recent-20 log
+  // in a single D1 batch with ZERO KV writes so spam floods can never exhaust daily KV write quota.
   if (env?.DB) {
     try {
       await ensureSchema(env);
@@ -356,10 +537,56 @@ export async function recordBlockedSpam(env, config = null, nowDate = new Date()
       const incSql = `INSERT INTO meta (key, value) VALUES (?, '1')
         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
         RETURNING value`;
-      const results = await env.DB.batch([
+      const batch = [
         env.DB.prepare(incSql).bind(D1_SPAM_TOTAL_KEY),
         env.DB.prepare(incSql).bind(d1DailyKey),
-      ]);
+      ];
+      if (entry) {
+        if (entry.uid) {
+          batch.push(
+            env.DB.prepare(
+              `INSERT INTO blocked_users (uid, first_blocked_at, last_blocked_at, hit_count)
+               VALUES (?, ?, ?, 1)
+               ON CONFLICT(uid) DO UPDATE SET
+                 last_blocked_at = CASE WHEN excluded.last_blocked_at > blocked_users.last_blocked_at THEN excluded.last_blocked_at ELSE blocked_users.last_blocked_at END,
+                 hit_count = blocked_users.hit_count + 1`
+            ).bind(entry.uid, entry.at, entry.at)
+          );
+        }
+        // Throttle duplicate (uid, reason) log rows within 60s so edit-guard / retry loops cannot flush the recent-20 log,
+        // while keeping total & daily counters accurate on every hit.
+        const cooldownCutoff = entry.at - BLOCKED_LOG_COOLDOWN_MS;
+        batch.push(
+          env.DB.prepare(
+            `INSERT INTO blocked_logs (id, uid, name, username, reason, detail, preview, created_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE ? = '' OR NOT EXISTS (
+               SELECT 1 FROM blocked_logs
+               WHERE uid = ? AND reason = ? AND created_at > ?
+             )`
+          ).bind(
+            entry.id,
+            entry.uid,
+            entry.name,
+            entry.username,
+            entry.reason,
+            entry.detail,
+            entry.preview,
+            entry.at,
+            entry.uid,
+            entry.uid,
+            entry.reason,
+            cooldownCutoff
+          ),
+          env.DB.prepare(
+            `DELETE FROM blocked_logs
+             WHERE seq NOT IN (
+               SELECT seq FROM blocked_logs ORDER BY created_at DESC, seq DESC LIMIT ?
+             )`
+          ).bind(MAX_BLOCKED_LOGS)
+        );
+      }
+      const results = await env.DB.batch(batch);
       const d1Total = Number(results?.[0]?.results?.[0]?.value || 0);
       const kvLegacy = env.TOPIC_MAP ? Number((await env.TOPIC_MAP.get(SPAM_STATS_KEY)) || 0) : 0;
       return kvLegacy + d1Total;
@@ -380,6 +607,64 @@ export async function recordBlockedSpam(env, config = null, nowDate = new Date()
     env.TOPIC_MAP.put(SPAM_STATS_KEY, String(nextTotal)),
     env.TOPIC_MAP.put(dailyKey, String(nextDaily), { expirationTtl: BLOCKED_DAILY_TTL_SECONDS }),
   ]);
+
+  // Best-effort KV log update: throttled per (uid, reason) 60s, LRU-capped at 500 UIDs, never fails the block itself.
+  if (entry) {
+    try {
+      const curLog = await readKvBlockedLog(env);
+      let dirty = false;
+      const nextUids = [...curLog.uids];
+      let nextUniqueCount = curLog.uniqueCount;
+      let nextCapped = curLog.capped;
+
+      if (entry.uid) {
+        const existingIdx = nextUids.indexOf(entry.uid);
+        if (existingIdx >= 0) {
+          if (existingIdx > 0) {
+            nextUids.splice(existingIdx, 1);
+            nextUids.unshift(entry.uid);
+          }
+        } else {
+          nextUids.unshift(entry.uid);
+          if (nextUids.length > MAX_KV_BLOCKED_UIDS) {
+            nextUids.length = MAX_KV_BLOCKED_UIDS;
+            nextCapped = true;
+            nextUniqueCount = Math.max(nextUniqueCount, MAX_KV_BLOCKED_UIDS);
+          } else if (!nextCapped) {
+            nextUniqueCount += 1;
+          }
+          dirty = true;
+        }
+      }
+
+      const cooldownCutoff = entry.at - BLOCKED_LOG_COOLDOWN_MS;
+      const recentlyLogged =
+        Boolean(entry.uid) &&
+        curLog.logs.some(
+          (item) => item.uid === entry.uid && item.reason === entry.reason && item.at > cooldownCutoff
+        );
+      let nextLogs = curLog.logs;
+      if (!recentlyLogged) {
+        nextLogs = [entry, ...curLog.logs].slice(0, MAX_BLOCKED_LOGS);
+        dirty = true;
+      }
+
+      if (dirty) {
+        await env.TOPIC_MAP.put(
+          BLOCKED_LOG_KEY,
+          JSON.stringify({
+            uniqueCount: nextUniqueCount,
+            capped: nextCapped,
+            uids: nextUids,
+            logs: nextLogs,
+          })
+        );
+      }
+    } catch {
+      // Best-effort KV log write (protects against KV 1-write/sec key throttling)
+    }
+  }
+
   return nextTotal;
 }
 
@@ -409,5 +694,124 @@ export async function getBlockedSpamToday(env, config = null, nowDate = new Date
     return kvDaily + Number(row?.value || 0);
   } catch {
     return kvDaily;
+  }
+}
+
+export async function getBlockedUniqueCount(env) {
+  const kvLog = await readKvBlockedLog(env);
+  if (!env?.DB) {
+    return { uniqueUsers: kvLog.uniqueCount, capped: kvLog.capped };
+  }
+  try {
+    await ensureSchema(env);
+    await syncKvBlockedLogToD1(env, kvLog);
+    const row = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM blocked_users`).first();
+    const d1Unique = Number(row?.cnt || 0);
+    const kvOverflow = Math.max(0, kvLog.uniqueCount - kvLog.uids.length);
+    return {
+      uniqueUsers: d1Unique + kvOverflow,
+      capped: kvLog.capped,
+    };
+  } catch {
+    return { uniqueUsers: kvLog.uniqueCount, capped: kvLog.capped };
+  }
+}
+
+export async function getBlockedSpamOverview(env, config = null, nowDate = new Date(), options = {}) {
+  const limit = Math.min(Math.max(Number(options?.limit) || MAX_BLOCKED_LOGS, 1), MAX_BLOCKED_LOGS);
+  const [total, today, kvLog] = await Promise.all([
+    getBlockedSpamCount(env),
+    getBlockedSpamToday(env, config, nowDate),
+    readKvBlockedLog(env),
+  ]);
+
+  if (!env?.DB) {
+    return {
+      total,
+      today,
+      uniqueUsers: kvLog.uniqueCount,
+      uniqueUsersCapped: kvLog.capped,
+      logs: kvLog.logs.slice(0, limit),
+    };
+  }
+
+  try {
+    await ensureSchema(env);
+    await syncKvBlockedLogToD1(env, kvLog);
+    const [countRow, logRows] = await Promise.all([
+      env.DB.prepare(`SELECT COUNT(*) AS cnt FROM blocked_users`).first(),
+      env.DB.prepare(
+        `SELECT id, uid, name, username, reason, detail, preview, created_at
+         FROM blocked_logs
+         ORDER BY created_at DESC, seq DESC
+         LIMIT ?`
+      )
+        .bind(limit)
+        .all(),
+    ]);
+    const d1Unique = Number(countRow?.cnt || 0);
+    const kvOverflow = Math.max(0, kvLog.uniqueCount - kvLog.uids.length);
+    const logs = (logRows?.results || []).map((row) => ({
+      id: String(row.id || ''),
+      uid: String(row.uid || ''),
+      name: String(row.name || ''),
+      username: String(row.username || ''),
+      reason: String(row.reason || 'other'),
+      detail: String(row.detail || ''),
+      preview: String(row.preview || ''),
+      at: Number(row.created_at || 0),
+    }));
+    return {
+      total,
+      today,
+      uniqueUsers: d1Unique + kvOverflow,
+      uniqueUsersCapped: kvLog.capped,
+      logs,
+    };
+  } catch {
+    return {
+      total,
+      today,
+      uniqueUsers: kvLog.uniqueCount,
+      uniqueUsersCapped: kvLog.capped,
+      logs: kvLog.logs.slice(0, limit),
+    };
+  }
+}
+
+export async function purgeBlockedUserRecords(env, userId) {
+  const uid = String(userId || '').trim();
+  if (!/^\d+$/.test(uid)) return;
+
+  // Wipe name/username/message preview entries in `blocked_logs`, while preserving lifetime `blocked_users` count.
+  if (env?.DB) {
+    try {
+      await ensureSchema(env);
+      await env.DB.prepare(`DELETE FROM blocked_logs WHERE uid = ?`).bind(uid).run();
+    } catch {
+      // Ignore transient D1 error during purge
+    }
+  }
+
+  if (env?.TOPIC_MAP) {
+    try {
+      const curLog = await readKvBlockedLog(env);
+      if (curLog.exists) {
+        const nextLogs = curLog.logs.filter((l) => l.uid !== uid);
+        if (nextLogs.length !== curLog.logs.length) {
+          await env.TOPIC_MAP.put(
+            BLOCKED_LOG_KEY,
+            JSON.stringify({
+              uniqueCount: curLog.uniqueCount,
+              capped: curLog.capped,
+              uids: curLog.uids,
+              logs: nextLogs,
+            })
+          );
+        }
+      }
+    } catch {
+      // Best-effort KV cleanup
+    }
   }
 }

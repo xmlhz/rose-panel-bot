@@ -96,7 +96,7 @@ export default function GetSameCardModal({ onClose, onToast }) {
               )}
             </div>
             <div className="get-same-box-bold">
-              {L('不需要服务器，也不用写代码', 'No VPS required, no coding needed')}
+              {L('不需要 TG 会员、不需要服务器，也不用写代码', 'No TG Premium, no VPS, no coding needed')}
             </div>
           </div>
 

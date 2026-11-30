@@ -20,6 +20,36 @@ const TAG_EN = {
 
 export const RECENT_RELEASES = [
   {
+    version: '2.5.0',
+    url: 'https://github.com/mango0114/rose-panel-bot/releases/tag/v2.5.0',
+    items: [
+      {
+        tag: '新增',
+        tone: 'new',
+        text: '自定义背景壁纸与随机轮播：发 /setbg 最多攒 12 张私密壁纸图库，或粘贴直链 / 随机壁纸 API；默认 0px 原图锐利显示，探针顶部概览框全透明不糊壁纸，并新增 🔀 一键随机换图',
+        textEn: 'Custom wallpapers & random rotation: send /setbg (up to 12 proxied photos) or paste URLs / random APIs with crisp 0px rendering, a fully transparent top probe bar, and 1-tap 🔀 shuffle.',
+      },
+      {
+        tag: '新增',
+        tone: 'new',
+        text: 'Komari 探针账单、12 格延迟波动条与具体硬件读数：展示免费/长期/自动续费/剩余价值（默认仅站长可见）、近 1 小时 12 格丢包延迟热力条与核心/负载/内存/硬盘明细',
+        textEn: 'Komari probe billing badges (owner-only by default), 12-slot 1-hour latency/loss heatmap bars, and concrete CPU/RAM/Disk figures.',
+      },
+      {
+        tag: '新增',
+        tone: 'new',
+        text: '已拦截明细弹窗 + 免费 TG 号「把名片放出去」指南：支持按独立用户去重查看最近 20 条拦截日志与 TG 资料；分享面板与设置页内置 ≤70 字免费号简介文案一键复制与免会员放法',
+        textEn: 'Unique blocked-user count & recent 20 blocked logs modal, plus a zero-Premium Telegram bio copy & placement guide inside Share and Settings.',
+      },
+      {
+        tag: '改进',
+        tone: 'imp',
+        text: '宽屏（≥700px）升级为顶部固定液态磨砂玻璃导航栏；修复 /setbg 与 /set、/add 录入状态切换冲突及长访客名状态胶囊折行',
+        textEn: 'Fixed liquid-glass top navbar on wide screens (≥700px); fixed /setbg -> /set & /add state handoff and status pill wrapping.',
+      },
+    ],
+  },
+  {
     version: '2.4.0',
     url: 'https://github.com/mango0114/rose-panel-bot/releases/tag/v2.4.0',
     items: [

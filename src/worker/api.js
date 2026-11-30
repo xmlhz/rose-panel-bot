@@ -1,7 +1,12 @@
 // Mini App REST API router (/api/*)
 
 import { sendTestProbeAlert } from './alerts.js';
-import { getBlockedSpamCount, getBlockedSpamToday } from './antispam.js';
+import {
+  getBlockedSpamCount,
+  getBlockedSpamOverview,
+  getBlockedSpamToday,
+  getBlockedUniqueCount,
+} from './antispam.js';
 import { authenticateRequest, parseAdminIds, signMediaToken, verifyMediaToken } from './auth.js';
 import {
   WEBHOOK_UPDATES_REV,
@@ -20,11 +25,12 @@ import {
   BADGE_CATALOG,
   LEVELS,
   loadPanelConfig,
+  loadWallpaperConfigFast,
   sanitizeAdminConfig,
   sanitizePublicConfig,
   savePanelConfig,
 } from './config.js';
-import { fetchProbeStatus } from './komari.js';
+import { fetchProbeStatus, summarizeNodes } from './komari.js';
 import { isOwnerUnreachable, resolveInboxMode } from './inbox.js';
 import {
   DEFAULT_SEARCH_LIMIT,
@@ -43,6 +49,7 @@ import {
   handleMusicStreamProxy,
   handleSignedMediaProxy,
   handleStickerProxy,
+  handleWallpaperProxy,
   normalizeStickerObject,
   parseStickerPackName,
   tgCall,
@@ -183,6 +190,12 @@ function collectConfiguredStickerFileIds(cfg) {
 export async function handleApiRequest(request, env, url, ctx = null) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
+
+  // Server-owned Telegram wallpaper proxy (zero URL file_id parameter; skips D1 music query; edge-cached when ?v= matches)
+  if (path === '/api/wallpaper' && method === 'GET') {
+    const wallpaper = await loadWallpaperConfigFast(env);
+    return handleWallpaperProxy(env, request, wallpaper, ctx);
+  }
 
   // Privacy-safe owner/bot card avatar proxy (never leaks numeric owner UID or BOT_TOKEN)
   // Strictly obeys server-stored config.profile.avatarMode; ignores any client query override.
@@ -390,15 +403,18 @@ export async function handleApiRequest(request, env, url, ctx = null) {
     let recentVisitors = [];
     let blockedSpamCount = 0;
     let blockedToday = 0;
+    let blockedUniqueUsers = 0;
+    let blockedUniqueUsersCapped = false;
     let pendingReviewCount = 0;
     let awaitingReplyCount = 0;
     let inboxStatus = null;
     let visitStats = null;
     if (auth.isAdmin) {
-      const [overview, spamCount, todaySpamCount, status, monthlyStats] = await Promise.all([
+      const [overview, spamCount, todaySpamCount, uniqueBlocked, status, monthlyStats] = await Promise.all([
         getVisitorOverview(env),
         getBlockedSpamCount(env),
         getBlockedSpamToday(env, config),
+        getBlockedUniqueCount(env),
         loadAdminInboxStatus(env),
         getVisitStats(env, config),
       ]);
@@ -406,6 +422,8 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       recentVisitors = overview.recent;
       blockedSpamCount = spamCount;
       blockedToday = todaySpamCount;
+      blockedUniqueUsers = Number(uniqueBlocked?.uniqueUsers || 0);
+      blockedUniqueUsersCapped = Boolean(uniqueBlocked?.capped);
       pendingReviewCount = Number(overview.stats?.pendingReview || 0);
       awaitingReplyCount = Number(overview.stats?.awaitingReply || 0);
       inboxStatus = status;
@@ -433,7 +451,16 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       visitorSummary,
       recentVisitors,
       blockedSpamCount,
-      ...(auth.isAdmin ? { visitStats, blockedToday, pendingReviewCount, awaitingReplyCount } : {}),
+      ...(auth.isAdmin
+        ? {
+            visitStats,
+            blockedToday,
+            blockedUniqueUsers,
+            blockedUniqueUsersCapped,
+            pendingReviewCount,
+            awaitingReplyCount,
+          }
+        : {}),
       appVersion: auth.isAdmin ? APP_VERSION : undefined,
     });
   }
@@ -500,8 +527,24 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       return json({ ok: false, error: '探针已设为仅站长可见' }, 403);
     }
     const force = url.searchParams.get('force') === '1' && auth.isAdmin;
-    const probeData = await fetchProbeStatus(env, config.probe, { forceRefresh: force });
-    return json({ ok: true, ...probeData });
+    const probeData = await fetchProbeStatus(env, config.probe, { forceRefresh: force, includeSlots: true });
+    // Post-cache per-request filtering so admin & public visitors never poison the shared probe cache:
+    // - Always hide Komari `hidden: true` nodes from non-admins
+    // - Strip `billing` (price / expiry / remaining value) unless owner OR explicitly set to public
+    const showBilling = auth.isAdmin || config.probe.billingVisibility === 'public';
+    const rawNodes = Array.isArray(probeData.nodes) ? probeData.nodes : [];
+    let removedHidden = false;
+    const filteredNodes = [];
+    for (const node of rawNodes) {
+      if (!auth.isAdmin && node?.hidden === true) {
+        removedHidden = true;
+        continue;
+      }
+      const { hidden: _hidden, billing, ...rest } = node;
+      filteredNodes.push(showBilling && billing ? { ...rest, billing } : rest);
+    }
+    const summary = removedHidden ? summarizeNodes(filteredNodes) : probeData.summary;
+    return json({ ok: true, ...probeData, summary, nodes: filteredNodes });
   }
 
   // --- Admin-only endpoints ---
@@ -514,13 +557,67 @@ export async function handleApiRequest(request, env, url, ctx = null) {
     if (path === '/api/admin/visitors' && method === 'GET') {
       const search = url.searchParams.get('q') || '';
       const filter = url.searchParams.get('filter') || 'all';
-      const [data, blockedSpamCount, blockedToday, visitStats] = await Promise.all([
+      const [data, blockedSpamCount, blockedToday, uniqueBlocked, visitStats] = await Promise.all([
         listVisitors(env, { search, filter, limit: 80 }),
         getBlockedSpamCount(env),
         getBlockedSpamToday(env, config),
+        getBlockedUniqueCount(env),
         getVisitStats(env, config),
       ]);
-      return json({ ok: true, ...data, blockedSpamCount, blockedToday, visitStats });
+      return json({
+        ok: true,
+        ...data,
+        blockedSpamCount,
+        blockedToday,
+        blockedUniqueUsers: Number(uniqueBlocked?.uniqueUsers || 0),
+        blockedUniqueUsersCapped: Boolean(uniqueBlocked?.capped),
+        visitStats,
+      });
+    }
+
+    // GET /api/admin/blocked-logs — per-owner recent 20 intercepted spam events & unique blocked user count
+    if (path === '/api/admin/blocked-logs' && method === 'GET') {
+      const overview = await getBlockedSpamOverview(env, config, new Date(), { limit: 20 });
+      const uniqueUids = Array.from(
+        new Set((overview.logs || []).map((l) => l.uid).filter((u) => /^\d+$/.test(u)))
+      );
+      const store = env?.TOPIC_MAP || env?.DB ? getStore(env) : null;
+      const statusMap = new Map();
+      if (uniqueUids.length > 0) {
+        await Promise.all(
+          uniqueUids.map(async (uid) => {
+            const [rec, bannedRaw] = await Promise.all([
+              store ? store.getVisitor(uid).catch(() => null) : null,
+              env?.TOPIC_MAP ? env.TOPIC_MAP.get(`banned:${uid}`).catch(() => null) : null,
+            ]);
+            const fallbackName = [rec?.first_name, rec?.last_name].filter(Boolean).join(' ').trim();
+            statusMap.set(uid, {
+              hasProfile: Boolean(rec),
+              banned: bannedRaw === '1',
+              fallbackName,
+              fallbackUsername: String(rec?.username || '').replace(/^@+/, ''),
+            });
+          })
+        );
+      }
+      const enrichedLogs = (overview.logs || []).map((item) => {
+        const st = item.uid ? statusMap.get(item.uid) : null;
+        return {
+          ...item,
+          name: item.name || st?.fallbackName || '',
+          username: item.username || st?.fallbackUsername || '',
+          hasProfile: Boolean(st?.hasProfile),
+          banned: Boolean(st?.banned),
+        };
+      });
+      return json({
+        ok: true,
+        total: overview.total,
+        today: overview.today,
+        uniqueUsers: overview.uniqueUsers,
+        uniqueUsersCapped: Boolean(overview.uniqueUsersCapped),
+        logs: enrichedLogs,
+      });
     }
 
     // POST /api/admin/visitors/mark-all-read — batch clear all awaitingReply markers
@@ -1013,7 +1110,11 @@ export async function handleApiRequest(request, env, url, ctx = null) {
       if (!String(testProbeConfig.url || '').trim() && !testProbeConfig.demoMode) {
         return json({ ok: false, error: '请先填写探针地址再测试连接' }, 400);
       }
-      const result = await fetchProbeStatus(env, testProbeConfig, { forceRefresh: true });
+      const result = await fetchProbeStatus(env, testProbeConfig, {
+        forceRefresh: true,
+        skipCacheWrite: true,
+        includeSlots: false,
+      });
       return json({ ok: !result.error, ...result }, result.error ? 400 : 200);
     }
 

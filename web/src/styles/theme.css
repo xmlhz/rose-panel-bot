@@ -1234,28 +1234,43 @@ select {
 /* Probe Node Card */
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin-top: 12px;
 }
 
 .metric-box {
   background: var(--bg-subtle);
   border-radius: 13px;
-  padding: 8px 10px;
+  padding: 8px 9px;
+  min-width: 0;
 }
 
 .metric-top {
   display: flex;
   justify-content: space-between;
+  gap: 4px;
   font-size: 11px;
   color: var(--text-secondary);
   margin-bottom: 5px;
+  white-space: nowrap;
 }
 
 .metric-val {
   font-weight: 700;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-sub {
+  margin-top: 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Probe node latency & packet loss rows */
@@ -1374,6 +1389,822 @@ select {
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* Probe Billing Strip & 12-Slot Latency Heatmap */
+.probe-billing-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.probe-billing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.probe-billing-pill.free {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.probe-billing-pill.value {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.probe-billing-pill.warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.probe-billing-pill.danger {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.probe-billing-pill.renew {
+  flex-shrink: 1;
+}
+
+.latency-heatmap-strip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  width: 100%;
+}
+
+.latency-heatmap-strip.compact {
+  margin-top: 0;
+  flex: 1;
+}
+
+.latency-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 8px;
+  height: 9px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+}
+
+span.latency-slot {
+  display: block;
+  height: 7px;
+  cursor: default;
+}
+
+.latency-slot.good {
+  background: var(--green);
+  opacity: 0.88;
+}
+
+.latency-slot.warn {
+  background: var(--amber);
+  opacity: 0.92;
+}
+
+.latency-slot.bad {
+  background: var(--red);
+  opacity: 0.92;
+}
+
+/* 100% packet loss = outage: distinct deep red with center hatch/dot (never gray!) */
+.latency-slot.outage {
+  background: color-mix(in srgb, var(--red) 82%, #000);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 2px,
+    rgba(255, 255, 255, 0.35) 2px,
+    rgba(255, 255, 255, 0.35) 4px
+  );
+}
+
+/* Partial loss indicator dot for color-blind clarity */
+.latency-slot.has-loss::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  transform: translate(-50%, -50%);
+}
+
+.latency-slot.empty {
+  background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+
+.latency-slot.partial {
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 34%, transparent);
+}
+
+.latency-slot:active {
+  transform: scaleY(1.25);
+}
+
+.latency-slot.selected {
+  opacity: 1;
+  transform: scaleY(1.3);
+  box-shadow: 0 0 0 1.5px var(--text);
+  z-index: 1;
+}
+
+.latency-slot-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.latency-slot-caption .bad {
+  color: var(--red);
+}
+
+.latency-loss-strip-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.latency-loss-strip-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Custom Wallpaper Layer (portal direct child of body; blurred ONCE on GPU for 60fps mobile WebView) */
+.panel-wallpaper-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100lvh;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.panel-wallpaper-layer.ready {
+  opacity: 1;
+}
+
+.panel-wallpaper-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(var(--wallpaper-blur, 0px));
+  transform: scale(1.06);
+  transform-origin: center;
+  will-change: opacity;
+}
+
+/* At 0px blur, disable filter & zoom completely so the browser renders crisp 1:1 native pixels */
+.panel-wallpaper-img.sharp {
+  filter: none;
+  transform: none;
+}
+
+.panel-wallpaper-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  opacity: var(--wallpaper-veil, 0);
+}
+
+/* Keep mobile top bar legible even when veil is 0% over a vivid photo */
+@media (max-width: 699px) {
+  [data-wallpaper='on'] .top-bar {
+    background: var(--bg-elevated);
+    background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 6px 10px;
+    margin-bottom: 12px;
+  }
+}
+
+/* When wallpaper is active: make body transparent so the z-index:-1 portal shows above html canvas,
+   hide ambient glow & pattern tile, and use translucent cards WITHOUT per-card backdrop-filter */
+[data-wallpaper='on'] body {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+[data-wallpaper='on'] body::before {
+  opacity: 0;
+}
+
+[data-wallpaper='on'] .card,
+[data-wallpaper='on'] .ticket-card {
+  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+}
+
+[data-wallpaper='on'][data-theme='dark'] .card,
+[data-wallpaper='on'][data-theme='dark'] .ticket-card {
+  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+}
+
+/* Top Probe Hero Summary Bar: fully transparent container so the unblurred wallpaper shows cleanly
+   behind the header, while individual metric pills & action buttons retain their frosted-pill styling */
+[data-wallpaper='on'] .card.probe-hero-card,
+[data-wallpaper='on'][data-theme='dark'] .card.probe-hero-card {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-wallpaper='on'] .probe-hero-card {
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+[data-wallpaper='on'][data-theme='dark'] .probe-hero-card {
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72), 0 0 2px rgba(0, 0, 0, 0.45);
+}
+
+[data-wallpaper='on'] .probe-hero-card .pill {
+  background: color-mix(in srgb, var(--bg-elevated) 68%, transparent);
+  backdrop-filter: blur(8px) saturate(125%);
+  -webkit-backdrop-filter: blur(8px) saturate(125%);
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  text-shadow: none;
+}
+
+[data-wallpaper='on'][data-theme='dark'] .probe-hero-card .pill {
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+
+[data-wallpaper='on'] .probe-hero-card .btn-soft {
+  background: color-mix(in srgb, var(--bg-elevated) 60%, var(--accent-soft));
+  backdrop-filter: blur(8px) saturate(125%);
+  -webkit-backdrop-filter: blur(8px) saturate(125%);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  text-shadow: none;
+}
+
+[data-wallpaper='on'] .probe-hero-card .icon-btn {
+  background: color-mix(in srgb, var(--bg-elevated) 64%, transparent);
+  backdrop-filter: blur(8px) saturate(125%);
+  -webkit-backdrop-filter: blur(8px) saturate(125%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+  text-shadow: none;
+}
+
+[data-wallpaper='on'][data-theme='dark'] .probe-hero-card .icon-btn {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+[data-wallpaper='on'] .probe-hero-card .icon-btn.accent {
+  background: color-mix(in srgb, var(--bg-elevated) 56%, var(--accent-soft));
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+[data-wallpaper='on'] .probe-hero-card .segment-pill {
+  background: color-mix(in srgb, var(--bg-elevated) 48%, transparent);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.22);
+}
+
+[data-wallpaper='on'] .probe-hero-card .segment-pill.filled {
+  background: linear-gradient(90deg, var(--accent-grad-from), var(--accent));
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.28);
+}
+
+[data-wallpaper='on'] .probe-node-grid > .card {
+  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+}
+
+[data-wallpaper='on'][data-theme='dark'] .probe-node-grid > .card {
+  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+}
+
+/* Wallpaper Settings Controls */
+.wallpaper-settings-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 12px;
+}
+
+.wallpaper-saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.wallpaper-thumb {
+  width: 48px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+
+.wallpaper-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.wallpaper-gallery-item {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.wallpaper-gallery-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wallpaper-gallery-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(0, 0, 0, 0.58);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.wallpaper-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.wallpaper-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.wallpaper-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clickable copyable UID button inside Blocked Logs modal */
+button.blocked-log-uid.copyable {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+button.blocked-log-uid.copyable:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Support Rose Original Ticket Stub Design inside Settings */
+.support-rose-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+
+.support-ticket-card {
+  position: relative;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elevated)) 0%,
+    var(--bg-subtle) 58%,
+    var(--bg-subtle) 100%
+  );
+  overflow: hidden;
+}
+
+.support-ticket-top {
+  padding: 15px 16px 14px;
+}
+
+.support-ticket-serial {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.support-serial-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  letter-spacing: 0.05em;
+}
+
+.support-ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.support-ticket-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.support-ticket-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.support-ticket-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.support-rose-stamp {
+  position: relative;
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--bg-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.support-rose-stamp:active,
+.support-rose-stamp.pop {
+  transform: scale(1.1) rotate(-6deg);
+}
+
+.support-stamp-count {
+  position: absolute;
+  bottom: -6px;
+  right: -6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+.support-ticket-tear {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+}
+
+.support-tear-dash {
+  width: 100%;
+  margin: 0 14px;
+  border-top: 1.5px dashed var(--border);
+}
+
+.support-tear-notch {
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  transform: translateY(-50%);
+}
+
+.support-tear-notch.left {
+  left: -10px;
+}
+
+.support-tear-notch.right {
+  right: -10px;
+}
+
+.support-ticket-stub {
+  padding: 6px 16px 16px;
+}
+
+.support-pay-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.support-pay-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.support-pay-tab.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.support-afdian-pane {
+  padding: 4px 2px 2px;
+}
+
+.support-afdian-info {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.support-coffee-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ff8b4d, #f05a28);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.support-coffee-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.support-coffee-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.support-usdt-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 4px;
+}
+
+.support-qr-box {
+  width: 172px;
+  height: 172px;
+  padding: 8px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.support-qr-box svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+}
+
+.support-qr-placeholder {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  background: #f2f2f4;
+}
+
+.support-usdt-net-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.support-usdt-symbol {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.support-usdt-chain {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #b7791f;
+  background: rgba(240, 185, 11, 0.16);
+}
+
+[data-theme='dark'] .support-usdt-chain {
+  color: #f3ba2f;
+  background: rgba(243, 186, 47, 0.16);
+}
+
+.support-usdt-address {
+  margin-top: 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-align: center;
+  word-break: break-all;
+  user-select: all;
+  padding: 0 4px;
+}
+
+.support-copy-btn {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.support-copy-btn:active {
+  transform: scale(0.96);
+}
+
+.support-usdt-warn {
+  margin: 10px 4px 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.support-free-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.support-free-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px 13px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.support-free-tile:hover {
+  background: var(--bg-elevated);
+}
+
+.support-free-tile:active {
+  transform: scale(0.98);
+}
+
+.support-free-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.support-row-arrow {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.support-free-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.support-free-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.support-footnote {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-top: 2px;
 }
 
 /* Search Input */
@@ -3932,15 +4763,194 @@ select {
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 button.visitor-summary-pill {
   cursor: pointer;
+  transition: transform 0.12s ease, background 0.16s ease, color 0.16s ease;
+}
+
+button.visitor-summary-pill.clickable:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+button.visitor-summary-pill:active {
+  transform: scale(0.97);
 }
 
 .visitor-summary-pill.accent {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* Blocked Spam Logs Modal */
+.blocked-logs-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 36px);
+  overflow: hidden;
+}
+
+.blocked-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.blocked-stat-tile {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 8px;
+  text-align: center;
+  min-width: 0;
+}
+
+.blocked-stat-tile.accent {
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.blocked-stat-num {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.blocked-stat-tile.accent .blocked-stat-num {
+  color: var(--accent);
+}
+
+.blocked-stat-label {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.blocked-logs-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.blocked-log-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+}
+
+.blocked-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+.blocked-log-item {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blocked-log-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blocked-log-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.blocked-log-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.blocked-log-handle,
+.blocked-log-uid {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  user-select: text;
+}
+
+.blocked-log-time {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.blocked-log-mid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.blocked-log-detail {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blocked-log-preview {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-radius: 10px;
+  padding: 6px 9px;
+  word-break: break-word;
+  user-select: text;
+}
+
+.blocked-log-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+@media (max-width: 360px) {
+  .blocked-stat-tile {
+    padding: 8px 4px;
+  }
+  .blocked-stat-num {
+    font-size: 17px;
+  }
+  .blocked-stat-label {
+    font-size: 10px;
+  }
 }
 
 .visitor-summary-sub {

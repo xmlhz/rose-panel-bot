@@ -7,12 +7,16 @@ import {
   RefreshCw,
   Server,
   Settings,
+  Shuffle,
 } from 'lucide-react';
 import { apiRequest, formatBytes, formatSpeed, formatUptime } from '../lib/api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import { openExternalUrl } from '../lib/telegram.js';
 
 const ALL_GROUP = '__all__';
+const LATENCY_GOOD_MAX_MS = 100;
+const LATENCY_WARN_MAX_MS = 200;
+const DAY_MS = 86400 * 1000;
 
 function meterTone(pct) {
   if (pct >= 90) return 'danger';
@@ -22,8 +26,8 @@ function meterTone(pct) {
 
 function latencyTone(avg, loss = 0) {
   if (avg === null || avg === undefined || (loss >= 100 && avg === 0)) return 'bad';
-  if (avg < 100) return 'good';
-  if (avg <= 200) return 'warn';
+  if (avg < LATENCY_GOOD_MAX_MS) return 'good';
+  if (avg <= LATENCY_WARN_MAX_MS) return 'warn';
   return 'bad';
 }
 
@@ -31,6 +35,131 @@ function lossTone(loss = 0) {
   if (loss > 10) return 'bad';
   if (loss === 0) return 'zero';
   return '';
+}
+
+function classifyLatencySlot(slot, idx, totalSlots) {
+  if (!Array.isArray(slot)) {
+    return idx === totalSlots - 1 ? 'partial' : 'empty';
+  }
+  const [avg, rawLoss] = slot;
+  const loss = Number(rawLoss || 0);
+  if (loss >= 100 || avg === null || avg === undefined) {
+    return 'outage';
+  }
+  if (loss > 0) {
+    if (loss >= 20 || avg > LATENCY_WARN_MAX_MS) return 'bad has-loss';
+    return 'warn has-loss';
+  }
+  if (avg < LATENCY_GOOD_MAX_MS) return 'good';
+  if (avg <= LATENCY_WARN_MAX_MS) return 'warn';
+  return 'bad';
+}
+
+function classifyLossSlot(slot, idx, totalSlots) {
+  if (!Array.isArray(slot)) {
+    return idx === totalSlots - 1 ? 'partial' : 'empty';
+  }
+  const loss = Number(slot[1] || 0);
+  if (loss >= 100) return 'outage';
+  if (loss >= 20) return 'bad';
+  if (loss > 0) return 'warn';
+  return 'good';
+}
+
+function formatSlotTimeLabel(ms, tzOffsetHours = 8) {
+  const safeOffset = Number.isFinite(Number(tzOffsetHours)) ? Number(tzOffsetHours) : 8;
+  const d = new Date(ms + safeOffset * 3600 * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatExpiryDate(ms, tzOffsetHours = 8) {
+  const safeOffset = Number.isFinite(Number(tzOffsetHours)) ? Number(tzOffsetHours) : 8;
+  const d = new Date(ms + safeOffset * 3600 * 1000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatMoneyAmount(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return '0';
+  return n.toFixed(2).replace(/\.?0+$/, '') || '0';
+}
+
+function formatCompactBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '0B';
+  const units = ['B', 'K', 'M', 'G', 'T', 'P'];
+  let idx = 0;
+  let val = n;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  const numStr = idx === 0 || val >= 100 ? String(Math.round(val)) : val.toFixed(1).replace(/\.0$/, '');
+  return `${numStr}${units[idx]}`;
+}
+
+function computeBillingInfo(billing, tzOffsetHours = 8, nowMs = Date.now()) {
+  if (!billing || typeof billing !== 'object') return null;
+
+  const isFree = Boolean(billing.isFree);
+  const isLongTerm = Boolean(billing.isLongTerm);
+  const autoRenewal = Boolean(billing.autoRenewal);
+  const price = Number.isFinite(Number(billing.price)) && Number(billing.price) > 0 ? Number(billing.price) : null;
+  const billingCycle =
+    Number.isFinite(Number(billing.billingCycle)) && Number(billing.billingCycle) > 0
+      ? Math.round(Number(billing.billingCycle))
+      : null;
+  const currency = String(billing.currency || '$').slice(0, 4) || '$';
+
+  let effectiveExpMs = null;
+  let remainingDays = null;
+  let expired = false;
+
+  if (!isLongTerm && billing.expiredAt) {
+    const parsed = Date.parse(billing.expiredAt);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      let targetMs = parsed;
+      // Komari often leaves `expired_at` unadvanced when `auto_renewal` is enabled: roll forward by whole cycles
+      if (autoRenewal && billingCycle && targetMs <= nowMs) {
+        const cycleMs = billingCycle * DAY_MS;
+        const periods = Math.floor((nowMs - targetMs) / cycleMs) + 1;
+        targetMs += periods * cycleMs;
+      }
+      effectiveExpMs = targetMs;
+      if (targetMs <= nowMs) {
+        expired = true;
+        remainingDays = 0;
+      } else {
+        remainingDays = Math.max(1, Math.ceil((targetMs - nowMs) / DAY_MS));
+      }
+    }
+  }
+
+  let remainingValue = null;
+  if (!isFree && !isLongTerm && price !== null && billingCycle && remainingDays && remainingDays > 0) {
+    remainingValue = Number((price * (remainingDays / billingCycle)).toFixed(2));
+  }
+
+  if (!isFree && !isLongTerm && price === null && effectiveExpMs === null) return null;
+
+  return {
+    isFree,
+    isLongTerm,
+    autoRenewal,
+    price,
+    billingCycle,
+    currency,
+    effectiveExpMs,
+    expiryDateText: effectiveExpMs ? formatExpiryDate(effectiveExpMs, tzOffsetHours) : '',
+    remainingDays,
+    remainingValue,
+    expired,
+  };
 }
 
 function formatLatencyMs(val) {
@@ -58,7 +187,15 @@ function pickBestLatencyLine(latency) {
   return best;
 }
 
-export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast }) {
+export default function ProbeTab({
+  probeConfig,
+  timezoneOffsetHours = 8,
+  isAdmin,
+  canShuffleWallpaper = false,
+  onShuffleWallpaper = null,
+  onOpenSettings,
+  onToast,
+}) {
   const { lang, L } = useI18n();
   const [probe, setProbe] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -66,6 +203,14 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
   const [refreshing, setRefreshing] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState(ALL_GROUP);
   const [expandedId, setExpandedId] = useState(null);
+  const [activeSlotKey, setActiveSlotKey] = useState('');
+
+  useEffect(() => {
+    if (!activeSlotKey) return undefined;
+    const onOutside = () => setActiveSlotKey('');
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [activeSlotKey]);
 
   const loadProbe = async (force = false) => {
     try {
@@ -185,7 +330,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
   return (
     <>
       {/* Hero Summary Card (RoseveilBot 10-segment pill bar style) */}
-      <div className="card">
+      <div className="card probe-hero-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ flexShrink: 0 }}>
             <span style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em' }}>
@@ -202,14 +347,27 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
             ))}
           </div>
 
-          <button
-            className="icon-btn accent"
-            title={L('刷新探针', 'Refresh probe')}
-            disabled={refreshing}
-            onClick={() => loadProbe(true)}
-          >
-            <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            {canShuffleWallpaper && onShuffleWallpaper && (
+              <button
+                type="button"
+                className="icon-btn"
+                title={L('随机换一张壁纸', 'Shuffle wallpaper')}
+                aria-label={L('随机换一张壁纸', 'Shuffle wallpaper')}
+                onClick={() => onShuffleWallpaper()}
+              >
+                <Shuffle size={14} />
+              </button>
+            )}
+            <button
+              className="icon-btn accent"
+              title={L('刷新探针', 'Refresh probe')}
+              disabled={refreshing}
+              onClick={() => loadProbe(true)}
+            >
+              <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
+            </button>
+          </div>
         </div>
 
         <div
@@ -312,6 +470,7 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
           const isOpen = expandedId === node.uuid;
           const latencyLines = Array.isArray(node.latency) ? node.latency : [];
           const bestLatency = pickBestLatencyLine(latencyLines);
+          const billingInfo = computeBillingInfo(node.billing, timezoneOffsetHours);
           return (
             <div
               className="card"
@@ -374,8 +533,56 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                 </div>
               </div>
 
+              {billingInfo && (
+                <div className="probe-billing-strip">
+                  {billingInfo.isFree && (
+                    <span className="probe-billing-pill free">{L('免费', 'Free')}</span>
+                  )}
+                  {billingInfo.isLongTerm ? (
+                    <span className="probe-billing-pill">{L('长期', 'Long-term')}</span>
+                  ) : billingInfo.expired ? (
+                    <span className="probe-billing-pill danger">{L('已到期', 'Expired')}</span>
+                  ) : billingInfo.remainingDays !== null ? (
+                    <span
+                      className={`probe-billing-pill ${billingInfo.remainingDays <= 7 ? 'warn' : ''}`}
+                    >
+                      {L(`剩 ${billingInfo.remainingDays} 天`, `${billingInfo.remainingDays}d left`)}
+                    </span>
+                  ) : null}
+                  {billingInfo.remainingValue !== null && (
+                    <span className="probe-billing-pill value">
+                      {L(
+                        `残值 ${billingInfo.currency}${formatMoneyAmount(billingInfo.remainingValue)}`,
+                        `Val ${billingInfo.currency}${formatMoneyAmount(billingInfo.remainingValue)}`
+                      )}
+                    </span>
+                  )}
+                  {!billingInfo.isFree && billingInfo.remainingValue === null && billingInfo.price !== null && (
+                    <span className="probe-billing-pill">
+                      {billingInfo.currency}
+                      {formatMoneyAmount(billingInfo.price)}
+                      {billingInfo.billingCycle ? `/${billingInfo.billingCycle}d` : ''}
+                    </span>
+                  )}
+                  {billingInfo.autoRenewal && !billingInfo.isLongTerm && (
+                    <span
+                      className="probe-billing-pill renew"
+                      title={L('已开启自动续费', 'Auto-renewal enabled')}
+                    >
+                      🔁 {L('自动续费', 'Auto')}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="metric-grid">
-                <div className="metric-box">
+                <div
+                  className="metric-box"
+                  title={L(
+                    `${node.cpuName || (node.cpuCores ? `${node.cpuCores} 核` : 'CPU')} · 负载 ${Number(node.load1 || 0).toFixed(2)}`,
+                    `${node.cpuName || (node.cpuCores ? `${node.cpuCores} Cores` : 'CPU')} · Load ${Number(node.load1 || 0).toFixed(2)}`
+                  )}
+                >
                   <div className="metric-top">
                     <span>CPU</span>
                     <span className="metric-val">{node.cpuUsage}%</span>
@@ -386,9 +593,20 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                       style={{ width: `${node.cpuUsage}%` }}
                     />
                   </div>
+                  <div className="metric-sub">
+                    {node.cpuCores > 0 ? `${node.cpuCores}C · ` : ''}
+                    L {Number(node.load1 || 0).toFixed(2)}
+                  </div>
                 </div>
 
-                <div className="metric-box">
+                <div
+                  className="metric-box"
+                  title={
+                    node.ramTotal > 0
+                      ? `${formatBytes(node.ramUsed)} / ${formatBytes(node.ramTotal)}`
+                      : undefined
+                  }
+                >
                   <div className="metric-top">
                     <span>{L('内存', 'RAM')}</span>
                     <span className="metric-val">{node.ramUsage}%</span>
@@ -399,9 +617,21 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                       style={{ width: `${node.ramUsage}%` }}
                     />
                   </div>
+                  <div className="metric-sub">
+                    {node.ramTotal > 0
+                      ? `${formatCompactBytes(node.ramUsed)} / ${formatCompactBytes(node.ramTotal)}`
+                      : '—'}
+                  </div>
                 </div>
 
-                <div className="metric-box">
+                <div
+                  className="metric-box"
+                  title={
+                    node.diskTotal > 0
+                      ? `${formatBytes(node.diskUsed)} / ${formatBytes(node.diskTotal)}`
+                      : undefined
+                  }
+                >
                   <div className="metric-top">
                     <span>{L('硬盘', 'Disk')}</span>
                     <span className="metric-val">{node.diskUsage}%</span>
@@ -411,6 +641,11 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                       className={`progress-fill ${meterTone(node.diskUsage)}`}
                       style={{ width: `${node.diskUsage}%` }}
                     />
+                  </div>
+                  <div className="metric-sub">
+                    {node.diskTotal > 0
+                      ? `${formatCompactBytes(node.diskUsed)} / ${formatCompactBytes(node.diskTotal)}`
+                      : '—'}
                   </div>
                 </div>
               </div>
@@ -426,6 +661,20 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                       `最低 ${minLabel} / 最高 ${maxLabel} / 最近 ${latestLabel}`,
                       `Min ${minLabel} / Max ${maxLabel} / Last ${latestLabel}`
                     );
+                    const slots = Array.isArray(line.slots) && line.slots.length > 0 ? line.slots : null;
+                    const slotStart = Number(line.slotStart || 0);
+                    const slotMs = Number(line.slotMs || 300000);
+                    const lineKeyPrefix = `${node.uuid}:${idx}:`;
+                    const selectedSlotIdx =
+                      slots && activeSlotKey.startsWith(lineKeyPrefix)
+                        ? Number(activeSlotKey.slice(lineKeyPrefix.length))
+                        : -1;
+                    const selectedSlot =
+                      slots && selectedSlotIdx >= 0 && selectedSlotIdx < slots.length
+                        ? slots[selectedSlotIdx]
+                        : null;
+                    const hasAnyLossSlot =
+                      slots && slots.some((s) => Array.isArray(s) && Number(s[1] || 0) > 0);
                     return (
                       <div className="latency-row" key={`${line.name}-${idx}`} title={detailText}>
                         <div className="latency-row-main">
@@ -439,6 +688,75 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                             </span>
                           </div>
                         </div>
+                        {slots && (
+                          <div
+                            className="latency-heatmap-strip"
+                            role="group"
+                            aria-label={L(`${line.name} 最近 1 小时延迟趋势`, `${line.name} 1h latency trend`)}
+                          >
+                            {slots.map((slot, sIdx) => {
+                              const cls = classifyLatencySlot(slot, sIdx, slots.length);
+                              const key = `${lineKeyPrefix}${sIdx}`;
+                              const isSelected = activeSlotKey === key;
+                              return (
+                                <button
+                                  type="button"
+                                  key={sIdx}
+                                  className={`latency-slot ${cls} ${isSelected ? 'selected' : ''}`}
+                                  aria-pressed={isSelected}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveSlotKey((prev) => (prev === key ? '' : key));
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+                        {slots && selectedSlotIdx >= 0 && (
+                          <div className="latency-slot-caption" onClick={(e) => e.stopPropagation()}>
+                            {slotStart > 0 && (
+                              <span>
+                                {formatSlotTimeLabel(slotStart + selectedSlotIdx * slotMs, timezoneOffsetHours)}–
+                                {formatSlotTimeLabel(slotStart + (selectedSlotIdx + 1) * slotMs, timezoneOffsetHours)}
+                              </span>
+                            )}
+                            {!Array.isArray(selectedSlot) ? (
+                              <span>
+                                ·{' '}
+                                {selectedSlotIdx === slots.length - 1
+                                  ? L('当前时段采样中', 'Sampling in progress')
+                                  : L('该时段无采样', 'No sample')}
+                              </span>
+                            ) : Number(selectedSlot[1] || 0) >= 100 || selectedSlot[0] === null ? (
+                              <span className="bad">
+                                · {L('全部超时 · 丢包 100%', 'Outage · 100% loss')}
+                              </span>
+                            ) : (
+                              <>
+                                <span>· {selectedSlot[0]} ms</span>
+                                {Number(selectedSlot[1] || 0) > 0 && (
+                                  <span className="bad">
+                                    · {L(`丢包 ${selectedSlot[1]}%`, `Loss ${selectedSlot[1]}%`)}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
+                        {isOpen && slots && (line.loss > 0 || hasAnyLossSlot) && (
+                          <div className="latency-loss-strip-wrap">
+                            <span className="latency-loss-strip-label">{L('丢包', 'Loss')}</span>
+                            <div className="latency-heatmap-strip compact">
+                              {slots.map((slot, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  className={`latency-slot ${classifyLossSlot(slot, sIdx, slots.length)}`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {isOpen && (
                           <div className="latency-row-detail">
                             {L(
@@ -492,6 +810,22 @@ export default function ProbeTab({ probeConfig, isAdmin, onOpenSettings, onToast
                   <div>
                     {L('标签：', 'Tags: ')}{node.tags?.length ? node.tags.join(' · ') : L('无', 'None')}
                   </div>
+                  {billingInfo && (billingInfo.price !== null || billingInfo.isFree) && (
+                    <div>
+                      {L('续费：', 'Plan: ')}
+                      {billingInfo.isFree
+                        ? L('免费', 'Free')
+                        : `${billingInfo.currency}${formatMoneyAmount(billingInfo.price)}${
+                            billingInfo.billingCycle ? ` / ${billingInfo.billingCycle}${L('天', 'd')}` : ''
+                          }`}
+                    </div>
+                  )}
+                  {billingInfo && (billingInfo.isLongTerm || billingInfo.expiryDateText) && (
+                    <div>
+                      {L('到期：', 'Expires: ')}
+                      {billingInfo.isLongTerm ? L('长期', 'Long-term') : billingInfo.expiryDateText}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

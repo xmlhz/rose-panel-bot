@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Globe,
   IdCard,
@@ -139,6 +140,119 @@ function saveCachedBootstrap(data) {
   }
 }
 
+function pickSessionWallpaperSrc(wallpaper, seed) {
+  if (!wallpaper?.enabled) return '';
+  const list =
+    Array.isArray(wallpaper.srcs) && wallpaper.srcs.length > 0
+      ? wallpaper.srcs.filter(Boolean)
+      : wallpaper.src
+        ? [wallpaper.src]
+        : [];
+  if (list.length === 0) return '';
+  const isRandom = wallpaper.random !== false;
+
+  if (list.length > 1 && isRandom) {
+    let lastIdx = -1;
+    try {
+      lastIdx = Number(localStorage.getItem('rosepanel_wp_last_idx') ?? -1);
+    } catch {}
+    let idx = Math.floor(Math.random() * list.length);
+    if (idx === lastIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (list.length - 1))) % list.length;
+    }
+    try {
+      localStorage.setItem('rosepanel_wp_last_idx', String(idx));
+    } catch {}
+    return String(list[idx]);
+  }
+
+  const chosen = String(list[0]);
+  if (isRandom && /^https:\/\//i.test(chosen)) {
+    try {
+      const u = new URL(chosen);
+      u.searchParams.set('_r', String(seed || Date.now()));
+      return u.toString();
+    } catch {
+      return chosen;
+    }
+  }
+  return chosen;
+}
+
+function WallpaperLayer({ wallpaper, resolvedSrc, active }) {
+  const targetSrc = active && resolvedSrc ? String(resolvedSrc) : '';
+  const blur = Math.min(Math.max(Number(wallpaper?.blur ?? 0), 0), 16);
+  const veil = Math.min(Math.max(Number(wallpaper?.veil ?? 0), 0), 80);
+  const [displaySrc, setDisplaySrc] = useState('');
+  const ready = Boolean(targetSrc && displaySrc);
+
+  // Preload & decode off-screen before swapping so initial paint and Shuffle transitions never flash blank
+  useEffect(() => {
+    if (!targetSrc) {
+      setDisplaySrc('');
+      return undefined;
+    }
+    if (targetSrc === displaySrc) return undefined;
+    let cancelled = false;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    const commit = () => {
+      if (!cancelled) setDisplaySrc(targetSrc);
+    };
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(commit, commit);
+      } else {
+        commit();
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setDisplaySrc('');
+    };
+    img.src = targetSrc;
+    return () => {
+      cancelled = true;
+    };
+  }, [targetSrc]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const root = document.documentElement;
+    if (ready) {
+      root.setAttribute('data-wallpaper', 'on');
+      root.style.setProperty('--wallpaper-blur', `${blur}px`);
+      root.style.setProperty('--wallpaper-veil', (veil / 100).toFixed(2));
+    } else {
+      root.removeAttribute('data-wallpaper');
+      root.style.removeProperty('--wallpaper-blur');
+      root.style.removeProperty('--wallpaper-veil');
+    }
+    return () => {
+      root.removeAttribute('data-wallpaper');
+      root.style.removeProperty('--wallpaper-blur');
+      root.style.removeProperty('--wallpaper-veil');
+    };
+  }, [ready, blur, veil]);
+
+  if (!ready || typeof document === 'undefined' || !document.body) return null;
+
+  return createPortal(
+    <div className="panel-wallpaper-layer ready" aria-hidden="true">
+      <img
+        key={displaySrc}
+        src={displaySrc}
+        alt=""
+        className={`panel-wallpaper-img ${blur <= 0 ? 'sharp' : ''}`}
+        referrerPolicy="no-referrer"
+        decoding="async"
+      />
+      <div className="panel-wallpaper-veil" />
+    </div>,
+    document.body
+  );
+}
+
 function SplashScreen({ splash, lang = 'zh' }) {
   const style = splash?.style || 'emblem';
   const rawText = splash?.text || '正在打开个人面板…';
@@ -231,6 +345,7 @@ export default function App() {
   });
   const [deepVisitorId, setDeepVisitorId] = useState('');
   const [visitorFilterPreset, setVisitorFilterPreset] = useState('');
+  const [openBlockedLogsPending, setOpenBlockedLogsPending] = useState(false);
   const [settingsSection, setSettingsSection] = useState(null);
   const [appearancePreview, setAppearancePreview] = useState(null);
   const launchHandledRef = useRef(false);
@@ -288,6 +403,30 @@ export default function App() {
   const activePetGreeting = normalizePetGreeting(
     appearancePreview?.petGreeting ?? bootstrap?.config?.ui?.petGreeting
   );
+  const activeWallpaper = appearancePreview?.wallpaper ?? bootstrap?.config?.ui?.wallpaper ?? null;
+  const [wallpaperSeed, setWallpaperSeed] = useState(
+    () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  );
+  const wallpaperPoolKey = useMemo(() => {
+    if (!activeWallpaper?.enabled) return '';
+    const srcs =
+      Array.isArray(activeWallpaper.srcs) && activeWallpaper.srcs.length > 0
+        ? activeWallpaper.srcs
+        : activeWallpaper.src
+          ? [activeWallpaper.src]
+          : [];
+    return `${activeWallpaper.random !== false ? '1' : '0'}|${srcs.join('\n')}`;
+  }, [activeWallpaper?.enabled, activeWallpaper?.random, activeWallpaper?.src, activeWallpaper?.srcs]);
+
+  const resolvedWallpaperSrc = useMemo(
+    () => pickSessionWallpaperSrc(activeWallpaper, wallpaperSeed),
+    [wallpaperPoolKey, wallpaperSeed]
+  );
+
+  const shuffleWallpaper = useCallback(() => {
+    haptic('light');
+    setWallpaperSeed(`${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+  }, []);
   const [petMigration, setPetMigration] = useState({ fromTab: '', seq: 0 });
   const [sendingTrackId, setSendingTrackId] = useState('');
   const sendingTrackRef = useRef('');
@@ -765,8 +904,19 @@ export default function App() {
       );
     });
 
+  const showWallpaperNow = Boolean(
+    resolvedWallpaperSrc &&
+      (activeWallpaper?.scope === 'all' || effectiveTab === 'probe' || Boolean(appearancePreview?.wallpaper))
+  );
+  const canShuffleWallpaper = Boolean(
+    showWallpaperNow &&
+      activeWallpaper?.random !== false &&
+      ((activeWallpaper?.srcs?.length || 0) > 1 || /^https:\/\//i.test(activeWallpaper?.src || ''))
+  );
+
   return (
     <I18nProvider {...i18nProps}>
+      <WallpaperLayer wallpaper={activeWallpaper} resolvedSrc={resolvedWallpaperSrc} active={showWallpaperNow} />
     <div
       className={`app-shell ${effectiveTab === 'visitors' ? 'tab-visitors-wide' : ''} ${
         effectiveTab === 'visitors' && showRoamStrip ? 'has-visitors-pet' : ''
@@ -873,6 +1023,9 @@ export default function App() {
               if (tab === 'visitors' && opts?.filter) {
                 setVisitorFilterPreset(opts.filter);
               }
+              if (tab === 'visitors' && opts?.openBlockedLogs) {
+                setOpenBlockedLogsPending(true);
+              }
               switchTab(tab);
             }}
             onStatusUpdated={(updatedRes) =>
@@ -915,7 +1068,10 @@ export default function App() {
         {effectiveTab === 'probe' && (
           <ProbeTab
             probeConfig={bootstrap?.config?.probe}
+            timezoneOffsetHours={bootstrap?.config?.community?.timezoneOffsetHours ?? 8}
             isAdmin={isAdmin}
+            canShuffleWallpaper={canShuffleWallpaper}
+            onShuffleWallpaper={shuffleWallpaper}
             onOpenSettings={(sec) => setSettingsSection(sec)}
             onToast={showToast}
           />
@@ -926,12 +1082,16 @@ export default function App() {
             d1Bound={Boolean(bootstrap?.adminConfig?.d1Bound)}
             initialVisitorId={deepVisitorId}
             initialFilter={visitorFilterPreset}
+            initialOpenBlockedLogs={openBlockedLogsPending}
             initialVisitStats={bootstrap?.visitStats || null}
             initialBlockedSpamCount={bootstrap?.blockedSpamCount || 0}
             initialBlockedToday={bootstrap?.blockedToday || 0}
+            initialBlockedUniqueUsers={bootstrap?.blockedUniqueUsers || 0}
+            initialBlockedUniqueUsersCapped={Boolean(bootstrap?.blockedUniqueUsersCapped)}
             onOpenSettings={(sec) => setSettingsSection(sec)}
             onClearInitial={() => setDeepVisitorId('')}
             onClearInitialFilter={() => setVisitorFilterPreset('')}
+            onClearInitialBlockedLogs={() => setOpenBlockedLogsPending(false)}
             onStatsSync={(patch) => {
               setBootstrap((prev) =>
                 prev
@@ -949,6 +1109,12 @@ export default function App() {
                         : {}),
                       ...(typeof patch.blockedToday === 'number'
                         ? { blockedToday: patch.blockedToday }
+                        : {}),
+                      ...(typeof patch.blockedUniqueUsers === 'number'
+                        ? { blockedUniqueUsers: patch.blockedUniqueUsers }
+                        : {}),
+                      ...(typeof patch.blockedUniqueUsersCapped === 'boolean'
+                        ? { blockedUniqueUsersCapped: patch.blockedUniqueUsersCapped }
                         : {}),
                     }
                   : prev

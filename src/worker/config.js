@@ -152,6 +152,218 @@ export const DEFAULT_MUSIC = {
   tracks: [],
 };
 
+export const WALLPAPER_MODES = ['off', 'url', 'telegram'];
+export const WALLPAPER_SCOPES = ['probe', 'all'];
+export const MAX_WALLPAPER_URLS = 20;
+export const MAX_WALLPAPER_FILES = 12;
+export const DEFAULT_WALLPAPER = {
+  mode: 'off', // off | url | telegram
+  url: '', // single https:// URL (including random-bg API) or newline-separated list (up to 20)
+  fileId: '', // backward-compatible primary Telegram file_id (= files[0].fileId)
+  files: [], // up to 12 server-owned TG wallpapers: [{ id, fileId, updatedAt }]
+  updatedAt: 0, // epoch ms for cache-busting /api/wallpaper?v=...
+  scope: 'probe', // probe (lazy-loaded on Probe tab only) | all (async fade-in on all tabs)
+  blur: 0, // 0..16 px (0 = razor-sharp native pixels)
+  veil: 0, // 0..80 (%) (0 = crystal clear)
+  random: true, // true = shuffle multi-image pool & cache-bust single random-API URL on each app open
+};
+
+export function normalizeWallpaperUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 500) return '';
+  if (/[\s"'<>\\)]/.test(s)) return '';
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol !== 'https:') return '';
+    return parsed.toString().slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
+export function parseWallpaperUrls(raw) {
+  const lines = String(raw || '').split(/\r?\n/);
+  const seen = new Set();
+  const list = [];
+  for (const line of lines) {
+    const clean = normalizeWallpaperUrl(line);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      list.push(clean);
+      if (list.length >= MAX_WALLPAPER_URLS) break;
+    }
+  }
+  return list;
+}
+
+function normalizeWallpaperFileId(raw) {
+  const s = String(raw || '').trim();
+  return /^[A-Za-z0-9_-]{16,200}$/.test(s) ? s : '';
+}
+
+function normalizeWallpaperFileItem(raw, fallbackTs = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const fileId = normalizeWallpaperFileId(raw.fileId);
+  if (!fileId) return null;
+  const rawId = String(raw.id || '').trim().toLowerCase();
+  const id = /^wp_[a-z0-9]{4,16}$/.test(rawId)
+    ? rawId
+    : `wp_${Array.from(fileId.slice(-8))
+        .map((c) => c.charCodeAt(0).toString(16))
+        .join('')
+        .slice(0, 10)}`;
+  const updatedAt =
+    Number.isFinite(Number(raw.updatedAt)) && Number(raw.updatedAt) > 0
+      ? Math.trunc(Number(raw.updatedAt))
+      : fallbackTs || 1;
+  return { id, fileId, updatedAt };
+}
+
+function normalizeWallpaperFilesList(rawFiles, fallbackFileId = '', fallbackUpdatedAt = 0) {
+  const out = [];
+  const seenFileIds = new Set();
+  const seenIds = new Set();
+  const push = (item) => {
+    const clean = normalizeWallpaperFileItem(item, fallbackUpdatedAt);
+    if (!clean || seenFileIds.has(clean.fileId)) return;
+    let id = clean.id;
+    let suffix = 1;
+    while (seenIds.has(id)) {
+      id = `${clean.id.slice(0, 14)}${suffix}`;
+      suffix += 1;
+    }
+    seenFileIds.add(clean.fileId);
+    seenIds.add(id);
+    out.push({ ...clean, id });
+  };
+  if (Array.isArray(rawFiles)) {
+    for (const item of rawFiles) {
+      push(item);
+      if (out.length >= MAX_WALLPAPER_FILES) break;
+    }
+  }
+  if (out.length === 0 && fallbackFileId) {
+    push({ id: 'wp_primary', fileId: fallbackFileId, updatedAt: fallbackUpdatedAt || 1 });
+  }
+  return out.slice(0, MAX_WALLPAPER_FILES);
+}
+
+export function normalizeWallpaper(base, override, options = {}) {
+  const allowServerFile = Boolean(options?.allowServerFile);
+  const srcBase = base && typeof base === 'object' ? base : DEFAULT_WALLPAPER;
+
+  const baseFileId = normalizeWallpaperFileId(srcBase.fileId);
+  const baseUpdatedAt =
+    Number.isFinite(Number(srcBase.updatedAt)) && Number(srcBase.updatedAt) > 0
+      ? Math.trunc(Number(srcBase.updatedAt))
+      : 0;
+  const baseFiles = normalizeWallpaperFilesList(srcBase.files, baseFileId, baseUpdatedAt);
+  const effectiveBaseFileId = baseFiles[0]?.fileId || '';
+  const baseUrl = parseWallpaperUrls(srcBase.url).join('\n');
+  const baseModeRaw = String(srcBase.mode || 'off').trim().toLowerCase();
+  const baseMode = WALLPAPER_MODES.includes(baseModeRaw) ? baseModeRaw : 'off';
+  const baseScope = srcBase.scope === 'all' ? 'all' : 'probe';
+  const baseBlur = Number.isFinite(Number(srcBase.blur))
+    ? Math.min(Math.max(Math.round(Number(srcBase.blur)), 0), 16)
+    : DEFAULT_WALLPAPER.blur;
+  const baseVeil = Number.isFinite(Number(srcBase.veil))
+    ? Math.min(Math.max(Math.round(Number(srcBase.veil)), 0), 80)
+    : DEFAULT_WALLPAPER.veil;
+  const baseRandom = srcBase.random === undefined ? true : Boolean(srcBase.random);
+
+  if (!override || typeof override !== 'object') {
+    const safeMode = baseMode === 'telegram' && baseFiles.length === 0 ? 'off' : baseMode;
+    return {
+      mode: safeMode,
+      url: baseUrl,
+      fileId: effectiveBaseFileId,
+      files: baseFiles,
+      updatedAt: baseUpdatedAt,
+      scope: baseScope,
+      blur: baseBlur,
+      veil: baseVeil,
+      random: baseRandom,
+    };
+  }
+
+  // Guard against stale Settings overwriting (or clearing!) a newer `/setbg` upload sent while Settings was open
+  const hasBaseStamp =
+    !allowServerFile &&
+    override.baseUpdatedAt !== undefined &&
+    override.baseUpdatedAt !== null &&
+    Number.isFinite(Number(override.baseUpdatedAt));
+  const serverHasNewerUpload = hasBaseStamp && baseUpdatedAt > Number(override.baseUpdatedAt);
+
+  const clearFile = Boolean(override.clearFile) && !serverHasNewerUpload;
+  const removeIds =
+    !serverHasNewerUpload && Array.isArray(override.removeFileIds)
+      ? new Set(override.removeFileIds.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))
+      : null;
+
+  let files = baseFiles;
+  let updatedAt = baseUpdatedAt;
+
+  if (clearFile) {
+    files = [];
+    updatedAt = Date.now();
+  } else if (allowServerFile && (override.files !== undefined || override.fileId !== undefined)) {
+    const incomingFiles =
+      override.files !== undefined
+        ? normalizeWallpaperFilesList(override.files, '', Number(override.updatedAt) || baseUpdatedAt)
+        : normalizeWallpaperFilesList(
+            [],
+            normalizeWallpaperFileId(override.fileId),
+            Number(override.updatedAt) || baseUpdatedAt
+          );
+    files = incomingFiles;
+    if (Number.isFinite(Number(override.updatedAt)) && Number(override.updatedAt) > 0) {
+      updatedAt = Math.trunc(Number(override.updatedAt));
+    }
+  } else if (removeIds && removeIds.size > 0) {
+    const filtered = baseFiles.filter((f) => !removeIds.has(f.id));
+    if (filtered.length !== baseFiles.length) {
+      files = filtered;
+      updatedAt = Date.now();
+    }
+  }
+
+  const fileId = files[0]?.fileId || '';
+
+  const rawMode = serverHasNewerUpload
+    ? baseMode
+    : override.mode !== undefined
+      ? String(override.mode || 'off').trim().toLowerCase()
+      : baseMode;
+  let mode = WALLPAPER_MODES.includes(rawMode) ? rawMode : baseMode;
+  if (mode === 'telegram' && files.length === 0) {
+    mode = 'off';
+  }
+
+  const url = override.url !== undefined ? parseWallpaperUrls(override.url).join('\n') : baseUrl;
+  const scope = override.scope !== undefined ? (override.scope === 'all' ? 'all' : 'probe') : baseScope;
+  const blur =
+    override.blur !== undefined && Number.isFinite(Number(override.blur))
+      ? Math.min(Math.max(Math.round(Number(override.blur)), 0), 16)
+      : baseBlur;
+  const veil =
+    override.veil !== undefined && Number.isFinite(Number(override.veil))
+      ? Math.min(Math.max(Math.round(Number(override.veil)), 0), 80)
+      : baseVeil;
+  const random = override.random !== undefined ? Boolean(override.random) : baseRandom;
+
+  return {
+    mode,
+    url,
+    fileId,
+    files,
+    updatedAt,
+    scope,
+    blur,
+    veil,
+    random,
+  };
+}
+
 export const DEFAULT_NAV_ORDER = ['profile', 'sites', 'probe', 'visitors', 'leaderboard'];
 
 export function normalizeNavOrder(raw) {
@@ -233,6 +445,7 @@ export const DEFAULT_CONFIG = {
     cacheTtlSeconds: 15,
     demoMode: false,
     visibility: 'public', // public | private
+    billingVisibility: 'admin', // admin | public (price, expiry & remaining value default to owner-only)
     alerts: structuredClone(DEFAULT_PROBE_ALERTS),
   },
   community: {
@@ -292,6 +505,7 @@ export const DEFAULT_CONFIG = {
     petWidget: DEFAULT_PET_WIDGET, // auto | player | pet | off
     petTabs: [...DEFAULT_PET_TABS], // profile | sites | probe | visitors
     petGreeting: '',
+    wallpaper: structuredClone(DEFAULT_WALLPAPER),
   },
 };
 
@@ -595,6 +809,7 @@ export function mergeConfig(base, override) {
     cloned.profile.showPoweredBy =
       cloned.profile.showPoweredBy === undefined ? true : Boolean(cloned.profile.showPoweredBy);
     cloned.probe.visibility = cloned.probe.visibility === 'private' ? 'private' : 'public';
+    cloned.probe.billingVisibility = cloned.probe.billingVisibility === 'public' ? 'public' : 'admin';
     cloned.probe.provider = PROBE_PROVIDER_IDS.includes(cloned.probe.provider) ? cloned.probe.provider : 'komari';
     cloned.probe.alerts = normalizeProbeAlerts(DEFAULT_PROBE_ALERTS, cloned.probe.alerts);
     cloned.pmBot.chatRetentionDays = normalizeChatRetentionDays(cloned.pmBot?.chatRetentionDays);
@@ -609,6 +824,7 @@ export function mergeConfig(base, override) {
       petWidget: normalizePetWidget(cloned.ui?.petWidget),
       petTabs: normalizePetTabs(cloned.ui?.petTabs),
       petGreeting: normalizePetGreeting(cloned.ui?.petGreeting),
+      wallpaper: normalizeWallpaper(cloned.ui?.wallpaper),
     };
     cloned.siteOrigin = String(cloned.siteOrigin || '').trim();
     return cloned;
@@ -620,6 +836,7 @@ export function mergeConfig(base, override) {
     alerts: normalizeProbeAlerts(base.probe?.alerts, override.probe?.alerts),
   };
   mergedProbe.visibility = mergedProbe.visibility === 'private' ? 'private' : 'public';
+  mergedProbe.billingVisibility = mergedProbe.billingVisibility === 'public' ? 'public' : 'admin';
   mergedProbe.provider = PROBE_PROVIDER_IDS.includes(mergedProbe.provider) ? mergedProbe.provider : 'komari';
   const mergedProfile = {
     ...base.profile,
@@ -711,6 +928,7 @@ export function mergeConfig(base, override) {
       petWidget: normalizePetWidget(override.ui?.petWidget ?? base.ui?.petWidget),
       petTabs: normalizePetTabs(override.ui?.petTabs ?? base.ui?.petTabs),
       petGreeting: normalizePetGreeting(override.ui?.petGreeting ?? base.ui?.petGreeting),
+      wallpaper: normalizeWallpaper(base.ui?.wallpaper, override.ui?.wallpaper, { allowServerFile: true }),
     },
     botUsername: String(override.botUsername ?? base.botUsername ?? '')
       .trim()
@@ -830,7 +1048,19 @@ function hydrateIncomingMusic(currentMusic, incomingMusic) {
   };
 }
 
-export async function savePanelConfig(env, nextConfig) {
+export async function loadWallpaperConfigFast(env) {
+  const saved = await safeGetJSON(env?.TOPIC_MAP, CONFIG_KV_KEY, null);
+  const wallpaper = normalizeWallpaper(saved?.ui?.wallpaper);
+  const probe = saved?.probe || DEFAULT_CONFIG.probe;
+  const probeConfigured = Boolean(probe?.url || probe?.demoMode || env?.PROBE_URL || env?.KOMARI_URL);
+  const probePublic = probe?.visibility !== 'private' && probeConfigured;
+  return {
+    ...wallpaper,
+    isPrivateScope: wallpaper.scope === 'probe' && !probePublic,
+  };
+}
+
+export async function savePanelConfig(env, nextConfig, options = {}) {
   const runSave = async () => {
     const current = await loadPanelConfig(env);
     let effectiveNext = nextConfig;
@@ -874,6 +1104,7 @@ export async function savePanelConfig(env, nextConfig) {
 
     // Clamp numeric settings
     merged.probe.cacheTtlSeconds = Math.min(Math.max(Number(merged.probe.cacheTtlSeconds) || 15, 5), 300);
+    merged.probe.billingVisibility = merged.probe.billingVisibility === 'public' ? 'public' : 'admin';
     merged.probe.alerts = normalizeProbeAlerts(DEFAULT_PROBE_ALERTS, merged.probe.alerts);
     const rawSiteOrigin = String(merged.siteOrigin || '').trim().replace(/\/+$/, '');
     merged.siteOrigin = /^https:\/\/[^\s/]+$/i.test(rawSiteOrigin) ? rawSiteOrigin.slice(0, 200) : '';
@@ -935,6 +1166,9 @@ export async function savePanelConfig(env, nextConfig) {
       petWidget: normalizePetWidget(merged.ui?.petWidget),
       petTabs: normalizePetTabs(merged.ui?.petTabs),
       petGreeting: normalizePetGreeting(merged.ui?.petGreeting),
+      wallpaper: normalizeWallpaper(current.ui?.wallpaper, nextConfig?.ui?.wallpaper, {
+        allowServerFile: Boolean(options?.allowServerWallpaper),
+      }),
     };
 
     if (env?.DB && tracksModified) {
@@ -1123,6 +1357,7 @@ export function sanitizePublicConfig(config, env, isAdmin = false, requestOrigin
           title: '',
           demoMode: false,
           visibility: 'private',
+          billingVisibility: 'admin',
         }
       : {
           provider: config.probe.provider,
@@ -1131,10 +1366,14 @@ export function sanitizePublicConfig(config, env, isAdmin = false, requestOrigin
           title: config.probe.title,
           demoMode: Boolean(config.probe.demoMode),
           visibility: config.probe.visibility === 'private' ? 'private' : 'public',
+          billingVisibility: config.probe.billingVisibility === 'public' ? 'public' : 'admin',
         },
     community: {
       enableCheckin: Boolean(config.community.enableCheckin),
       showBadges: config.community?.showBadges !== false,
+      timezoneOffsetHours: Number.isFinite(Number(config.community?.timezoneOffsetHours))
+        ? Number(config.community.timezoneOffsetHours)
+        : 8,
       currencyName: config.community.currencyName,
       groupTitle: config.community.groupTitle,
       dailyMinPoints: config.community.dailyMinPoints,
@@ -1166,6 +1405,28 @@ export function sanitizePublicConfig(config, env, isAdmin = false, requestOrigin
       petWidget: normalizePetWidget(config.ui?.petWidget),
       petTabs: normalizePetTabs(config.ui?.petTabs),
       petGreeting: normalizePetGreeting(config.ui?.petGreeting),
+      wallpaper: (() => {
+        const wp = normalizeWallpaper(config.ui?.wallpaper);
+        const probeConfigured = Boolean(config.probe.url || config.probe.demoMode);
+        const probeHidden = !isAdmin && (probePrivateHidden || !probeConfigured);
+        const srcs =
+          wp.mode === 'url'
+            ? parseWallpaperUrls(wp.url)
+            : wp.mode === 'telegram' && wp.files.length > 0
+              ? wp.files.map((f) => `/api/wallpaper?id=${encodeURIComponent(f.id)}&v=${f.updatedAt || wp.updatedAt || 1}`)
+              : [];
+        const hiddenByScope = wp.scope === 'probe' && probeHidden;
+        const visibleSrcs = hiddenByScope ? [] : srcs;
+        return {
+          enabled: visibleSrcs.length > 0,
+          src: visibleSrcs[0] || '',
+          srcs: visibleSrcs,
+          scope: wp.scope,
+          blur: wp.blur,
+          veil: wp.veil,
+          random: wp.random !== false,
+        };
+      })(),
     },
     music: publicMusic,
     shareUrl: resolveShareUrl(config, env, requestOrigin),
@@ -1195,6 +1456,27 @@ export function sanitizeAdminConfig(config, env = {}, inboxStatus = {}) {
   }
   cloned.pmBot.turnstileReady = Boolean(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET);
   cloned.d1Bound = Boolean(env.DB);
+  const wp = normalizeWallpaper(cloned.ui?.wallpaper);
+  const adminFiles = wp.files.map((f) => ({
+    id: f.id,
+    updatedAt: f.updatedAt,
+    previewUrl: `/api/wallpaper?id=${encodeURIComponent(f.id)}&v=${f.updatedAt || wp.updatedAt || 1}`,
+  }));
+  cloned.ui = {
+    ...(cloned.ui || {}),
+    wallpaper: {
+      mode: wp.mode,
+      url: wp.url,
+      hasFile: adminFiles.length > 0,
+      files: adminFiles,
+      updatedAt: wp.updatedAt,
+      previewUrl: adminFiles[0]?.previewUrl || '',
+      scope: wp.scope,
+      blur: wp.blur,
+      veil: wp.veil,
+      random: wp.random !== false,
+    },
+  };
   const normalizedMusic = normalizeMusic(DEFAULT_MUSIC, cloned.music);
   const maxTrackAddedAt = normalizedMusic.tracks.reduce(
     (acc, t) => Math.max(acc, Number(t.addedAt) || 0),

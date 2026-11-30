@@ -2,20 +2,25 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
+  Coffee,
+  Copy,
   Database,
   ExternalLink,
   GitFork,
   Globe,
   Lock,
+  MessageSquare,
   Music2,
   Palette,
   Plus,
   RefreshCw,
   Rocket,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -36,7 +41,7 @@ import {
   removeBlockedKeywordGroup,
   toggleBlockedKeyword,
 } from '../lib/keywordPresets.js';
-import { confirmDialog, haptic, openExternalUrl } from '../lib/telegram.js';
+import { confirmDialog, copyText, haptic, openExternalUrl } from '../lib/telegram.js';
 import {
   DOCK_STYLES,
   THEME_PRESETS,
@@ -64,6 +69,7 @@ import {
   normalizeStatusTone,
 } from '../lib/statusPresets.js';
 import { TgStickerMedia, TicketEmblem } from './Emblems.jsx';
+import LaunchGuideCard from './LaunchGuideCard.jsx';
 import {
   CHANGELOG_URL,
   FEEDBACK_URL,
@@ -150,6 +156,265 @@ const PROBE_PROVIDER_OPTIONS = [
   },
 ];
 
+const SUPPORT_AFDIAN_URL = 'https://afdian.com/a/rose99';
+const SUPPORT_USDT_BEP20 = '0x4e93f3cbdd3f36c9c1d78cf89aa9d0e065dd5e7d';
+
+function SupportRoseSection({ onToast }) {
+  const { L } = useI18n();
+  const [payMethod, setPayMethod] = useState('afdian'); // 'afdian' | 'usdt'
+  const [qrMatrix, setQrMatrix] = useState(null);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+  const [roseTaps, setRoseTaps] = useState(0);
+  const [stampPop, setStampPop] = useState(false);
+  const copyTimerRef = React.useRef(null);
+  const stampTimerRef = React.useRef(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    },
+    []
+  );
+
+  // Lazy-generate the crisp vector QR only when the owner switches to the USDT tab
+  useEffect(() => {
+    if (payMethod !== 'usdt' || qrMatrix) return undefined;
+    let cancelled = false;
+    import('qrcode-generator')
+      .then((mod) => {
+        if (cancelled) return;
+        const qrcodeFactory = mod.default || mod;
+        const qr = qrcodeFactory(0, 'M');
+        qr.addData(SUPPORT_USDT_BEP20);
+        qr.make();
+        const count = qr.getModuleCount();
+        const cells = [];
+        for (let r = 0; r < count; r += 1) {
+          for (let c = 0; c < count; c += 1) {
+            if (qr.isDark(r, c)) cells.push([c, r]);
+          }
+        }
+        setQrMatrix({ count, cells });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [payMethod, qrMatrix]);
+
+  const handleCopyUsdt = () => {
+    copyText(SUPPORT_USDT_BEP20);
+    haptic('success');
+    setCopiedAddr(true);
+    onToast(L('已复制 USDT (BEP20) 地址', 'USDT (BEP20) address copied'));
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedAddr(false);
+    }, 1800);
+  };
+
+  const handleTapRoseStamp = () => {
+    const next = roseTaps + 1;
+    setRoseTaps(next);
+    setStampPop(true);
+    haptic('light');
+    if (stampTimerRef.current) clearTimeout(stampTimerRef.current);
+    stampTimerRef.current = setTimeout(() => {
+      stampTimerRef.current = null;
+      setStampPop(false);
+    }, 360);
+    if (next === 1) {
+      onToast(L('收到一朵小红花 🌹 谢谢支持！', 'Received a rose 🌹 Thank you!'));
+    } else if (next === 5) {
+      onToast(L('玫瑰盛开啦 💐 感谢一路陪伴 RosePanel！', 'Full bouquet unlocked 💐 Thanks for riding with RosePanel!'));
+    }
+  };
+
+  return (
+    <div className="support-rose-page">
+      {/* Original RosePanel Ticket Stub Card */}
+      <div className="support-ticket-card">
+        <div className="support-ticket-top">
+          <div className="support-ticket-serial">
+            <span>ROSEPANEL · OPEN SOURCE</span>
+            <span className="support-serial-badge">AD-FREE · NO. ∞</span>
+          </div>
+
+          <div className="support-ticket-head">
+            <div className="support-ticket-copy">
+              <h3 className="support-ticket-title">
+                {L('请 Rose 喝杯咖啡', 'Buy Rose a Coffee')}
+              </h3>
+              <p className="support-ticket-desc">
+                {L(
+                  '永久免费开源、零广告、数据全留在你自己的 Cloudflare。喜欢的话，欢迎请作者续杯手冲或留一颗 Star。',
+                  'Free, open-source, ad-free, and 100% hosted on your own Cloudflare. If it helps you, buy the author a coffee or leave a Star.'
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`support-rose-stamp ${stampPop ? 'pop' : ''}`}
+              title={L('点一下送朵玫瑰', 'Tap to send a rose')}
+              onClick={handleTapRoseStamp}
+            >
+              <TicketEmblem emblem={{ type: 'builtin', variant: 'owner' }} size={50} />
+              {roseTaps > 0 && <span className="support-stamp-count">🌹×{roseTaps}</span>}
+            </button>
+          </div>
+        </div>
+
+        {/* Authentic RosePanel Perforated Tear Line */}
+        <div className="support-ticket-tear" aria-hidden="true">
+          <span className="support-tear-notch left" />
+          <span className="support-tear-dash" />
+          <span className="support-tear-notch right" />
+        </div>
+
+        {/* Bottom Stub: 2-Tab Payment Switcher */}
+        <div className="support-ticket-stub">
+          <div className="support-pay-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={payMethod === 'afdian'}
+              className={`support-pay-tab ${payMethod === 'afdian' ? 'active' : ''}`}
+              onClick={() => {
+                haptic('light');
+                setPayMethod('afdian');
+              }}
+            >
+              <Coffee size={14} />
+              <span>{L('爱发电', 'Afdian')}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={payMethod === 'usdt'}
+              className={`support-pay-tab ${payMethod === 'usdt' ? 'active' : ''}`}
+              onClick={() => {
+                haptic('light');
+                setPayMethod('usdt');
+              }}
+            >
+              <span>🪙 USDT (BEP20)</span>
+            </button>
+          </div>
+
+          {payMethod === 'afdian' ? (
+            <div className="support-afdian-pane">
+              <div className="support-afdian-info">
+                <div className="support-coffee-icon" aria-hidden="true">
+                  <Coffee size={18} />
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="support-coffee-title">{L('爱发电赞助页', 'Afdian Sponsor Page')}</div>
+                  <div className="support-coffee-sub">
+                    {L('支持支付宝与微信 · 按次请喝咖啡或按月发电', 'Alipay & WeChat Pay · One-time or monthly')}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                style={{ marginTop: 12 }}
+                onClick={() => {
+                  haptic('light');
+                  openExternalUrl(SUPPORT_AFDIAN_URL);
+                }}
+              >
+                <Coffee size={15} />
+                <span>{L('前往爱发电请杯咖啡', 'Open Afdian')}</span>
+                <ArrowUpRight size={15} />
+              </button>
+            </div>
+          ) : (
+            <div className="support-usdt-pane">
+              <div className="support-qr-box" aria-label={L('USDT BEP20 收款二维码', 'USDT BEP20 QR Code')}>
+                {qrMatrix ? (
+                  <svg
+                    viewBox={`-2 -2 ${qrMatrix.count + 4} ${qrMatrix.count + 4}`}
+                    width="156"
+                    height="156"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect x="-2" y="-2" width={qrMatrix.count + 4} height={qrMatrix.count + 4} fill="#ffffff" />
+                    {qrMatrix.cells.map(([x, y], idx) => (
+                      <rect key={idx} x={x} y={y} width="1" height="1" fill="#111111" />
+                    ))}
+                  </svg>
+                ) : (
+                  <div className="support-qr-placeholder" />
+                )}
+              </div>
+
+              <div className="support-usdt-net-row">
+                <span className="support-usdt-symbol">USDT</span>
+                <span className="support-usdt-chain">BNB Smart Chain (BEP20)</span>
+              </div>
+
+              <div className="support-usdt-address">{SUPPORT_USDT_BEP20}</div>
+
+              <button type="button" className="support-copy-btn" onClick={handleCopyUsdt}>
+                {copiedAddr ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedAddr ? L('已复制地址', 'Copied') : L('复制收款地址', 'Copy Address')}</span>
+              </button>
+
+              <p className="support-usdt-warn">
+                {L(
+                  '仅接收 BEP20 网络的 USDT，转账前请核对链与地址。',
+                  'BNB Smart Chain (BEP20) USDT only — double-check network & address before sending.'
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Horizontal 2-Column Free Support Tiles */}
+      <div className="support-free-grid">
+        <button
+          type="button"
+          className="support-free-tile"
+          onClick={() => {
+            haptic('light');
+            openExternalUrl(REPO_URL);
+          }}
+        >
+          <div className="support-free-top">
+            <Star size={17} color="var(--amber)" />
+            <ArrowUpRight size={14} className="support-row-arrow" />
+          </div>
+          <div className="support-free-title">{L('点亮 GitHub Star', 'Star on GitHub')}</div>
+          <div className="support-free-sub">{L('免费但超管用的鼓励', 'Free & means a lot')}</div>
+        </button>
+
+        <button
+          type="button"
+          className="support-free-tile"
+          onClick={() => {
+            haptic('light');
+            openExternalUrl(FEEDBACK_URL);
+          }}
+        >
+          <div className="support-free-top">
+            <MessageSquare size={17} color="var(--accent)" />
+            <ArrowUpRight size={14} className="support-row-arrow" />
+          </div>
+          <div className="support-free-title">{L('反馈与提建议', 'Issues & Ideas')}</div>
+          <div className="support-free-sub">{L('一起把面板打磨更好', 'Help shape updates')}</div>
+        </button>
+      </div>
+
+      <div className="support-footnote">
+        {L('Made with 🌹 by RosePanel · 感谢每一位开源同行者', 'Made with 🌹 by RosePanel · Thanks for being part of open source')}
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsDrawer({
   initialSection = 'profile',
   adminConfig,
@@ -184,6 +449,7 @@ export default function SettingsDrawer({
   const [forkAdvancedOpen, setForkAdvancedOpen] = useState(false);
   const [modesAdvancedOpen, setModesAdvancedOpen] = useState(false);
   const [welcomeAdvancedOpen, setWelcomeAdvancedOpen] = useState(false);
+  const [launchGuideOpen, setLaunchGuideOpen] = useState(false);
   const [profilePanels, setProfilePanels] = useState({
     appearance: false,
     emblem: false,
@@ -875,6 +1141,16 @@ export default function SettingsDrawer({
           delete payload.music.tracks;
         }
       }
+      if (payload.ui?.wallpaper && typeof payload.ui.wallpaper === 'object') {
+        const { hasFile: _hf, previewUrl: _pu, files: _files, ...cleanWp } = payload.ui.wallpaper;
+        payload.ui = {
+          ...payload.ui,
+          wallpaper: {
+            ...cleanWp,
+            baseUpdatedAt: Number(adminConfig?.ui?.wallpaper?.updatedAt || 0),
+          },
+        };
+      }
       const res = await apiRequest('/api/admin/config', {
         method: 'PUT',
         body: payload,
@@ -924,6 +1200,7 @@ export default function SettingsDrawer({
               { id: 'modes', label: L('防骚扰验证', 'Anti-Spam') },
               { id: 'welcome', label: L('欢迎与回复', 'Welcome') },
               { id: 'update', label: L('版本更新', 'Updates'), badge: Boolean(updateInfo?.hasUpdate) },
+              { id: 'support', label: L('支持 Rose', 'Support') },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -967,6 +1244,76 @@ export default function SettingsDrawer({
           const petWidget = normalizePetWidget(draft.ui?.petWidget);
           const petTabs = normalizePetTabs(draft.ui?.petTabs);
           const petGreeting = String(draft.ui?.petGreeting || '');
+          const wp = {
+            mode: 'off',
+            url: '',
+            hasFile: false,
+            files: [],
+            removeFileIds: [],
+            updatedAt: 0,
+            previewUrl: '',
+            scope: 'probe',
+            blur: 0,
+            veil: 0,
+            random: true,
+            ...(draft.ui?.wallpaper || {}),
+          };
+          const wpFiles = Array.isArray(wp.files) ? wp.files : [];
+          const updateWallpaper = (patch, { silent = false } = {}) => {
+            if (!silent) haptic('light');
+            const nextWp = { ...wp, ...patch };
+            if (patch.clearFile) {
+              nextWp.hasFile = false;
+              nextWp.files = [];
+              nextWp.previewUrl = '';
+              nextWp.removeFileIds = [];
+              if (nextWp.mode === 'telegram') nextWp.mode = 'off';
+            }
+            if (patch.removeSingleId) {
+              const rid = patch.removeSingleId;
+              delete nextWp.removeSingleId;
+              nextWp.files = wpFiles.filter((f) => f.id !== rid);
+              nextWp.removeFileIds = Array.from(new Set([...(wp.removeFileIds || []), rid]));
+              nextWp.hasFile = nextWp.files.length > 0;
+              nextWp.previewUrl = nextWp.files[0]?.previewUrl || '';
+              if (!nextWp.hasFile && nextWp.mode === 'telegram') nextWp.mode = 'off';
+            }
+            setDraft((prev) => ({
+              ...prev,
+              ui: {
+                ...(prev.ui || {}),
+                wallpaper: nextWp,
+              },
+            }));
+            const validUrls = String(nextWp.url || '')
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => /^https:\/\/[^\s"'<>\\)]+$/i.test(line));
+            const tgSrcs = (Array.isArray(nextWp.files) ? nextWp.files : [])
+              .map((f) => f?.previewUrl)
+              .filter(Boolean);
+            const previewSrcs =
+              nextWp.mode === 'url'
+                ? validUrls
+                : nextWp.mode === 'telegram'
+                  ? tgSrcs.length > 0
+                    ? tgSrcs
+                    : nextWp.hasFile && nextWp.previewUrl
+                      ? [nextWp.previewUrl]
+                      : []
+                  : [];
+            onPreviewAppearance?.({
+              wallpaper: {
+                enabled: previewSrcs.length > 0,
+                src: previewSrcs[0] || '',
+                srcs: previewSrcs,
+                scope: nextWp.scope === 'all' ? 'all' : 'probe',
+                blur: Math.min(Math.max(Number(nextWp.blur ?? 0), 0), 16),
+                veil: Math.min(Math.max(Number(nextWp.veil ?? 0), 0), 80),
+                random: nextWp.random !== false,
+              },
+            });
+          };
           const themeMeta = getThemePresetMeta(themePreset);
           const dockMeta = getDockStyleMeta(dockStyle);
           const petMeta = getPetSpeciesMeta(petSpecies);
@@ -1414,6 +1761,218 @@ export default function SettingsDrawer({
                           </button>
                         );
                       })}
+                    </div>
+
+                    <div className="field-label" style={{ marginTop: 16, marginBottom: 8 }}>
+                      {L('自定义背景壁纸（支持懒加载与日夜联动）', 'Custom Wallpaper (Lazy-Loaded & Daylight-Synced)')}
+                    </div>
+                    <div className="wallpaper-settings-box">
+                      <div className="pet-mode-row" style={{ marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className={`pill ${wp.mode === 'off' ? 'rose' : ''}`}
+                          style={{ cursor: 'pointer' }}
+                          aria-pressed={wp.mode === 'off'}
+                          onClick={() => updateWallpaper({ mode: 'off', clearFile: false })}
+                        >
+                          {wp.mode === 'off' ? '✓ ' : ''}{L('关闭', 'Off')}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pill ${wp.mode === 'url' ? 'rose' : ''}`}
+                          style={{ cursor: 'pointer' }}
+                          aria-pressed={wp.mode === 'url'}
+                          onClick={() => updateWallpaper({ mode: 'url', clearFile: false })}
+                        >
+                          {wp.mode === 'url' ? '✓ ' : ''}{L('图片链接', 'Image URL')}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pill ${wp.mode === 'telegram' ? 'rose' : ''}`}
+                          style={{ cursor: wp.hasFile ? 'pointer' : 'not-allowed', opacity: wp.hasFile ? 1 : 0.55 }}
+                          disabled={!wp.hasFile}
+                          aria-pressed={wp.mode === 'telegram'}
+                          title={
+                            wp.hasFile
+                              ? L('使用通过 /setbg 上传的 Telegram 图片', 'Use Telegram image uploaded via /setbg')
+                              : L('请先在机器人私聊发送 /setbg 上传一张图片', 'Send /setbg in Bot DM first to upload an image')
+                          }
+                          onClick={() => updateWallpaper({ mode: 'telegram', clearFile: false })}
+                        >
+                          {wp.mode === 'telegram' ? '✓ ' : ''}{L('TG 发图 (/setbg)', 'TG Photo (/setbg)')}
+                        </button>
+                      </div>
+
+                      {!wp.hasFile && (
+                        <div className="field-hint" style={{ marginBottom: 8 }}>
+                          {L(
+                            '想直接用 Telegram 传壁纸？在机器人私聊发 /setbg 并发送照片即可，无需外部图床。',
+                            'Want zero-host uploads? Send /setbg with a photo in Bot DM — no external image host needed.'
+                          )}
+                        </div>
+                      )}
+
+                      {wp.mode === 'off' && wp.hasFile && (
+                        <div className="wallpaper-saved-row">
+                          <span>{L('已保留 /setbg 上传的壁纸，切回「TG 发图」即可复用', 'Uploaded /setbg wallpaper kept; switch back anytime')}</span>
+                          <button
+                            type="button"
+                            className="btn btn-soft btn-sm"
+                            onClick={() => updateWallpaper({ mode: 'off', clearFile: true })}
+                          >
+                            {L('彻底清除', 'Remove')}
+                          </button>
+                        </div>
+                      )}
+
+                      {wp.mode === 'url' && (
+                        <div className="field" style={{ marginBottom: 10 }}>
+                          <textarea
+                            className="textarea"
+                            rows={3}
+                            style={{ minHeight: 72, fontSize: 12.5, lineHeight: 1.5 }}
+                            placeholder={L(
+                              '支持填单条随机壁纸接口（如 https://.../random-bg/xiaohongshu），或每行一个图片直链（最多 20 张随机轮换）',
+                              'Enter a random wallpaper API URL, or multiple https:// image URLs (one per line, up to 20)'
+                            )}
+                            value={wp.url || ''}
+                            onChange={(e) => updateWallpaper({ url: e.target.value }, { silent: true })}
+                          />
+                        </div>
+                      )}
+
+                      {wp.mode === 'telegram' && wp.hasFile && (
+                        <div style={{ marginBottom: 10 }}>
+                          <div className="wallpaper-saved-row">
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+                                {L(
+                                  `已上传 ${wpFiles.length || 1} 张 Telegram 壁纸（最多 12 张）`,
+                                  `${wpFiles.length || 1} Telegram Wallpaper(s) Saved (max 12)`
+                                )}
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                {L('私聊机器人再发 /setbg 可继续追加随机图库', 'Send /setbg in Bot DM to add more')}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-soft btn-sm"
+                              onClick={() => updateWallpaper({ mode: 'off', clearFile: true })}
+                            >
+                              {L('清空全部', 'Clear All')}
+                            </button>
+                          </div>
+                          {wpFiles.length > 0 && (
+                            <div className="wallpaper-gallery-grid">
+                              {wpFiles.map((f) => (
+                                <div key={f.id} className="wallpaper-gallery-item">
+                                  <img
+                                    src={f.previewUrl}
+                                    alt=""
+                                    className="wallpaper-gallery-img"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <button
+                                    type="button"
+                                    className="wallpaper-gallery-del"
+                                    title={L('移除此壁纸', 'Remove wallpaper')}
+                                    onClick={() => updateWallpaper({ removeSingleId: f.id })}
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {wp.mode !== 'off' && (
+                        <>
+                          <div className="field-label" style={{ marginTop: 4, marginBottom: 6 }}>
+                            {L('生效页面', 'Active Scope')}
+                          </div>
+                          <div className="pet-mode-row" style={{ marginBottom: 10 }}>
+                            <button
+                              type="button"
+                              className={`pill ${wp.scope !== 'all' ? 'rose' : ''}`}
+                              style={{ cursor: 'pointer' }}
+                              aria-pressed={wp.scope !== 'all'}
+                              onClick={() => updateWallpaper({ scope: 'probe' })}
+                            >
+                              {wp.scope !== 'all' ? '✓ ' : ''}{L('仅探针页（推荐 · 首屏零拖慢）', 'Probe Tab Only (Zero 1st-paint cost)')}
+                            </button>
+                            <button
+                              type="button"
+                              className={`pill ${wp.scope === 'all' ? 'rose' : ''}`}
+                              style={{ cursor: 'pointer' }}
+                              aria-pressed={wp.scope === 'all'}
+                              onClick={() => updateWallpaper({ scope: 'all' })}
+                            >
+                              {wp.scope === 'all' ? '✓ ' : ''}{L('全站页面', 'All Tabs')}
+                            </button>
+                          </div>
+
+                          <div className="list-row" style={{ padding: '8px 0', marginBottom: 8 }}>
+                            <div className="row-main">
+                              <div className="row-title" style={{ fontSize: 13 }}>
+                                {L('每次打开随机换图', 'Randomize on Each Open')}
+                              </div>
+                              <div className="row-desc wrap">
+                                {L(
+                                  '自动为随机接口穿透缓存，多图时自动防连抽重复，并在探针页显示 🔀 一键换图按钮',
+                                  'Cache-busts random API URLs, avoids repeating multi-image pools, and adds a Shuffle button on Probe tab'
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className={`switch ${wp.random !== false ? 'on' : ''}`}
+                              onClick={() => updateWallpaper({ random: wp.random === false })}
+                            >
+                              <span className="switch-knob" />
+                            </button>
+                          </div>
+
+                          <div className="wallpaper-slider-row">
+                            <div className="wallpaper-slider-head">
+                              <span>{L('背景模糊度（0 = 原图高清）', 'Background Blur (0 = Sharp)')}</span>
+                              <span>{wp.blur}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={16}
+                              step={1}
+                              value={wp.blur}
+                              onChange={(e) => updateWallpaper({ blur: Number(e.target.value) }, { silent: true })}
+                            />
+                          </div>
+
+                          <div className="wallpaper-slider-row">
+                            <div className="wallpaper-slider-head">
+                              <span>{L('遮罩浓度（0% = 完全透亮，日夜自动变色）', 'Overlay Veil (0% = Clear, Day/Night Synced)')}</span>
+                              <span>{wp.veil}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={80}
+                              step={2}
+                              value={wp.veil}
+                              onChange={(e) => updateWallpaper({ veil: Number(e.target.value) }, { silent: true })}
+                            />
+                          </div>
+
+                          <div className="field-hint" style={{ marginTop: 6 }}>
+                            {L(
+                              '建议直接发普通照片给 /setbg 或使用 ≤ 2K WebP 外链，手机端清晰度肉眼同 5K 但显存省 75%、滚动不掉帧。',
+                              'Tip: Use a regular Telegram photo via /setbg or a <=2K WebP URL — visually identical to 5K on phones with 75% less VRAM.'
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     <div className="field-label" style={{ marginTop: 16, marginBottom: 8 }}>
@@ -2392,6 +2951,33 @@ export default function SettingsDrawer({
                 className={`switch ${draft.probe.visibility === 'private' ? 'on' : ''}`}
                 onClick={() =>
                   updateField('probe', 'visibility', draft.probe.visibility === 'private' ? 'public' : 'private')
+                }
+              >
+                <span className="switch-knob" />
+              </button>
+            </div>
+
+            <div className="list-row">
+              <div className="row-main">
+                <div className="row-title" style={{ fontSize: 14 }}>
+                  {L('对访客公开残值与到期时间', 'Show Billing & Expiry to Visitors')}
+                </div>
+                <div className="row-desc wrap">
+                  {L(
+                    '默认仅站长可见，防止暴露主机价格与续费周期；开启后访客也能看到节点剩余天数与剩余价值（Komari 探针生效）',
+                    'Owner-only by default to keep VPS costs private; enable to show remaining days & value to public visitors (Komari)'
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`switch ${draft.probe.billingVisibility === 'public' ? 'on' : ''}`}
+                onClick={() =>
+                  updateField(
+                    'probe',
+                    'billingVisibility',
+                    draft.probe.billingVisibility === 'public' ? 'admin' : 'public'
+                  )
                 }
               >
                 <span className="switch-knob" />
@@ -3518,6 +4104,37 @@ export default function SettingsDrawer({
         {section === 'welcome' && (
           <>
             <div className="card">
+              <button
+                type="button"
+                className="update-collapse-head"
+                aria-expanded={launchGuideOpen}
+                onClick={() => {
+                  haptic('light');
+                  setLaunchGuideOpen((v) => !v);
+                }}
+              >
+                <span className="update-collapse-title">
+                  <span>🚀 {L('部署好了怎么用起来？（免费号也能放）', 'How to Share & Use (No Premium Needed)')}</span>
+                  <span className="update-collapse-badge">{L('简介文案 / 频道 / 签名', 'Bio / Channel / Sig')}</span>
+                </span>
+                {launchGuideOpen ? (
+                  <ChevronDown size={15} style={{ flexShrink: 0 }} />
+                ) : (
+                  <ChevronRight size={15} style={{ flexShrink: 0 }} />
+                )}
+              </button>
+              {launchGuideOpen && (
+                <div style={{ marginTop: 10 }}>
+                  <LaunchGuideCard
+                    bot={botInfo}
+                    copyShareUrl={shareUrl}
+                    onToast={onToast}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="card">
               <div className="field-label" style={{ marginBottom: 8 }}>
                 👋 {L('进门欢迎引导与面板入口', 'Welcome Greeting & Entry Controls')}
               </div>
@@ -4498,6 +5115,8 @@ export default function SettingsDrawer({
           );
         })()}
 
+        {section === 'support' && <SupportRoseSection onToast={onToast} />}
+
         {section === 'update' ? (
           <>
             <StarSupportBanner onDismiss={null} />
@@ -4515,7 +5134,7 @@ export default function SettingsDrawer({
               </button>
             </div>
           </>
-        ) : (
+        ) : section === 'support' ? null : (
           <div style={{ marginTop: 10 }}>
             <button
               type="button"
@@ -4531,7 +5150,7 @@ export default function SettingsDrawer({
         )}
         </div>
 
-        {(section !== 'update' || isDirty) && (
+        {((section !== 'update' && section !== 'support') || isDirty) && (
           <div className="settings-sheet-footer">
             <button className="btn btn-primary btn-block" disabled={saving} onClick={handleSave}>
               <Check size={16} />{' '}

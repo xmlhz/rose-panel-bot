@@ -85,11 +85,13 @@ export function formatUptime(seconds = 0, lang = getCurrentLang()) {
   return isEn ? `Up ${mins}m` : `在线 ${mins} 分`;
 }
 
-export function formatTimeAgo(isoString, lang = getCurrentLang()) {
+export function formatTimeAgo(isoOrMs, lang = getCurrentLang()) {
   const isEn = lang === 'en';
-  if (!isoString) return isEn ? 'Unknown' : '未知';
-  const ts = Date.parse(isoString);
-  if (Number.isNaN(ts)) return isEn ? 'Unknown' : '未知';
+  if (isoOrMs === null || isoOrMs === undefined || isoOrMs === '') {
+    return isEn ? 'Unknown' : '未知';
+  }
+  const ts = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+  if (!Number.isFinite(ts) || ts <= 0) return isEn ? 'Unknown' : '未知';
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return isEn ? 'Just now' : '刚刚';
   if (diffSec < 3600) {

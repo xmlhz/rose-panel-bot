@@ -38,6 +38,7 @@ import {
   saveDmMessageMap,
 } from './inbox.js';
 import {
+  MAX_WALLPAPER_BYTES,
   WEBHOOK_ALLOWED_UPDATES,
   buildPanelButton,
   escapeHtml,
@@ -93,6 +94,7 @@ export function buildBotCommandSets(cfg = {}) {
   const adminPrivateCommands = [
     ...privateCommands,
     { command: 'set', description: '设动态贴纸徽章（跟贴纸链接或直接发贴纸）' },
+    { command: 'setbg', description: '设面板背景壁纸（回复图片或直接发图）' },
     { command: 'add', description: '添加表情包看图验证题（发贴纸再贴题目）' },
     { command: 'resetbadge', description: '恢复默认玫瑰票根徽章' },
     { command: 'cancel', description: '取消当前录入' },
@@ -555,6 +557,96 @@ async function extractStickersFromMessage(env, msg) {
   }
 
   return null;
+}
+
+const ALLOWED_WALLPAPER_DOC_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+
+function extractWallpaperFromMessage(msg) {
+  const candidates = [msg, msg?.reply_to_message].filter(Boolean);
+  for (const target of candidates) {
+    if (Array.isArray(target.photo) && target.photo.length > 0) {
+      const largest = target.photo[target.photo.length - 1];
+      if (largest?.file_id) {
+        return {
+          fileId: String(largest.file_id),
+          fileSize: Number(largest.file_size || 0),
+          isPhoto: true,
+        };
+      }
+    }
+    if (target.animation || target.video || target.sticker) {
+      return {
+        error: '壁纸暂不支持动图 / 视频 / 贴纸，请发送静态图片（推荐直接发照片，或 ≤ 8 MB 的 JPG/PNG/WebP/AVIF 原图）。',
+      };
+    }
+    if (target.document?.file_id) {
+      const mime = String(target.document.mime_type || '').toLowerCase().trim();
+      const fileName = String(target.document.file_name || '').toLowerCase();
+      const validExt = /\.(?:jpe?g|png|webp|avif)$/i.test(fileName);
+      if (!ALLOWED_WALLPAPER_DOC_MIMES.has(mime) && !(mime === '' && validExt)) {
+        return {
+          error: '仅支持静态图片格式（JPG / PNG / WebP / AVIF），不支持动图、SVG 或其他文件。',
+        };
+      }
+      const size = Number(target.document.file_size || 0);
+      if (size > MAX_WALLPAPER_BYTES) {
+        return {
+          error: '图片文件超过 8 MB（手机端解码超大 5K 原图易发热掉帧）。建议直接以普通「照片」方式发送，或压缩为 2K WebP 后再发。',
+        };
+      }
+      return {
+        fileId: String(target.document.file_id),
+        fileSize: size,
+        isPhoto: false,
+      };
+    }
+  }
+  return null;
+}
+
+async function applyCapturedWallpaper(env, requestOrigin, chatId, captured, config) {
+  const updatedAt = Date.now();
+  const randId = `wp_${Math.floor(Math.random() * 0xffffffff)
+    .toString(16)
+    .padStart(8, '0')}`;
+  const existingFiles = Array.isArray(config?.ui?.wallpaper?.files) ? config.ui.wallpaper.files : [];
+  const nextFiles = [
+    { id: randId, fileId: captured.fileId, updatedAt },
+    ...existingFiles.filter((f) => f?.fileId && f.fileId !== captured.fileId),
+  ].slice(0, 12);
+
+  const saved = await savePanelConfig(
+    env,
+    {
+      ui: {
+        wallpaper: {
+          mode: 'telegram',
+          fileId: captured.fileId,
+          files: nextFiles,
+          updatedAt,
+        },
+      },
+    },
+    { allowServerWallpaper: true }
+  );
+  const count = saved.ui?.wallpaper?.files?.length || 1;
+  const scopeLabel = saved.ui?.wallpaper?.scope === 'all' ? '全站页面' : '仅探针页（首屏零拖慢）';
+  const galleryHint =
+    count > 1
+      ? `\n• 壁纸图库：共 <b>${count} 张</b>（每次打开自动随机轮换，发 <code>/setbg clear</code> 可清空）`
+      : `\n• 💡 再发 <code>/setbg</code> 可继续追加多张壁纸（最多 12 张，自动随机轮换）`;
+  const sizeHint =
+    !captured.isPhoto && captured.fileSize > 4 * 1024 * 1024
+      ? '\n\n💡 <i>提示：这张原图体积较大，若在手机端觉得加载偏慢，可改用普通「照片」发送或转成 2K WebP。</i>'
+      : '';
+  await tgCall(env, 'sendMessage', {
+    chat_id: chatId,
+    text: `🖼️ <b>自定义壁纸已生效！</b>\n\n• 当前范围：<b>${scopeLabel}</b>${galleryHint}\n• 可在小程序 <b>⚙️ 设置 → 名片与外观</b> 中切换全站/仅探针，或微调模糊度与遮罩浓度。${sizeHint}`,
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [[buildPanelButton(env, requestOrigin, '⚙️ 打开设置微调壁纸', { isGroup: false, query: 'settings=profile' })]],
+    },
+  });
 }
 
 async function applyCapturedStickersAsBadge(env, requestOrigin, chatId, captured, config) {
@@ -1020,7 +1112,14 @@ export async function reviewPendingVisitor(env, requestOrigin, targetUid, action
 
   if (action === 'ban') {
     const visitor = await applyVisitorAction(env, uid, 'ban');
-    await recordBlockedSpam(env, cfg);
+    const latestPending = pending[pending.length - 1];
+    await recordBlockedSpam(env, cfg, {
+      reason: 'probation_ban',
+      uid,
+      name: [rec?.first_name, rec?.last_name].filter(Boolean).join(' '),
+      username: rec?.username || '',
+      preview: latestPending?.preview || '',
+    });
     return { ok: true, alreadyHandled: false, action: 'ban', deliveredCount: 0, visitor };
   }
 
@@ -1205,7 +1304,13 @@ export async function handleCurveVerifyFailure(env, verifyId, state, curveState,
     await env.TOPIC_MAP.delete(`chal:${verifyId}`);
     await env.TOPIC_MAP.delete(`curve:${verifyId}`);
     await env.TOPIC_MAP.delete(`user_challenge:${state.userId}`);
-    await recordBlockedSpam(env, config);
+    await recordBlockedSpam(env, config, {
+      reason: 'curve_fail',
+      uid: state.userId,
+      user: state.user,
+      detail: `${maxFails}x`,
+      preview: state.pending?.[0]?.preview || '',
+    });
 
     if (state.challengeChatId && state.challengeMessageId) {
       await tgCall(env, 'editMessageText', {
@@ -1989,7 +2094,13 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
       const cooldownMins = Math.max(1, Number(config.pmBot.cooldownMinutes || 10));
       await env.TOPIC_MAP.delete(`chal:${verifyId}`);
       await env.TOPIC_MAP.delete(`user_challenge:${state.userId}`);
-      await recordBlockedSpam(env, config);
+      await recordBlockedSpam(env, config, {
+        reason: 'honeypot',
+        uid: state.userId,
+        user: cq.from || state.user,
+        detail: trapAction,
+        preview: state.pending?.[0]?.preview || '',
+      });
       if (state.stickerMessageId && cq.message?.chat?.id) {
         await tgCall(env, 'deleteMessage', {
           chat_id: cq.message.chat.id,
@@ -2054,7 +2165,13 @@ async function handleCallbackQuery(env, requestOrigin, cq, config) {
         await env.TOPIC_MAP.delete(`verify_cool_hint:${state.userId}`);
         await env.TOPIC_MAP.delete(`chal:${verifyId}`);
         await env.TOPIC_MAP.delete(`user_challenge:${state.userId}`);
-        await recordBlockedSpam(env, config);
+        await recordBlockedSpam(env, config, {
+          reason: 'verify_fail',
+          uid: state.userId,
+          user: cq.from || state.user,
+          detail: state.mode || 'emoji',
+          preview: state.pending?.[0]?.preview || '',
+        });
         if (state.stickerMessageId && cq.message?.chat?.id) {
           await tgCall(env, 'deleteMessage', {
             chat_id: cq.message.chat.id,
@@ -2695,7 +2812,12 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
     if (!isAdmin && !isBanned && verified !== 'trusted') {
       const risk = assessIncomingRisk(edited, config.pmBot);
       if (risk.isBlockedKeyword || risk.hasLink || risk.reasons.includes('zero_width_obfuscation')) {
-        await recordBlockedSpam(env, config);
+        await recordBlockedSpam(env, config, {
+          reason: 'edit_guard',
+          user: edited.from,
+          detail: risk.matchedKeyword || (risk.hasLink ? 'link' : 'obfuscation'),
+          preview: edited.text || edited.caption || '',
+        });
         const activeGroupId = await resolveSupergroupId(env);
         const detail = await getVisitorDetail(env, uid, activeGroupId);
         if (detail?.thread_id && activeGroupId) {
@@ -2761,11 +2883,68 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
   if (chatType === 'private') {
     const uid = String(msg.from.id);
     const parsed = extractCommand(msg.text || '');
+    const captionParsed = !parsed ? extractCommand(msg.caption || '') : null;
     const isAdmin = await isUserAdmin(env, msg.from.id, tgCall);
     const inboxMode = await resolveInboxMode(env, supergroupId);
 
+    // Admin custom wallpaper command (`/setbg`, `/setbg clear|off`, or photo with caption `/setbg`)
+    // Evaluated BEFORE DM-push reply relay & music capture so `/setbg` is never forwarded to visitors.
+    const setBgCmd = parsed?.cmd === 'setbg' ? parsed : captionParsed?.cmd === 'setbg' ? captionParsed : null;
+    if (isAdmin && setBgCmd) {
+      const arg = String(setBgCmd.args || '').trim().toLowerCase();
+      if (arg === 'clear' || arg === 'off' || arg === 'reset') {
+        await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
+        await savePanelConfig(
+          env,
+          { ui: { wallpaper: { mode: 'off', clearFile: true } } },
+          { allowServerWallpaper: true }
+        );
+        await tgCall(env, 'sendMessage', {
+          chat_id: msg.chat.id,
+          text: '🖼️ 已关闭并清除已上传的面板壁纸！',
+          reply_markup: {
+            inline_keyboard: [[buildPanelButton(env, requestOrigin, '🎫 打开面板查看', { isGroup: false })]],
+          },
+        });
+        return;
+      }
+
+      const extracted = extractWallpaperFromMessage(msg);
+      if (extracted?.error) {
+        await tgCall(env, 'sendMessage', {
+          chat_id: msg.chat.id,
+          text: `⚠️ ${extracted.error}`,
+        });
+        return;
+      }
+      if (extracted?.fileId) {
+        await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
+        await applyCapturedWallpaper(env, requestOrigin, msg.chat.id, extracted, config);
+        return;
+      }
+
+      await env.TOPIC_MAP.delete(`await_badge:${uid}`);
+      await env.TOPIC_MAP.delete(`await_verify_quiz:${uid}`);
+      await env.TOPIC_MAP.put(`await_wallpaper:${uid}`, '1', { expirationTtl: 300 });
+      await tgCall(env, 'sendMessage', {
+        chat_id: msg.chat.id,
+        text: [
+          `🖼️ <b>设置面板自定义壁纸（5 分钟内有效）</b>`,
+          ``,
+          `请直接发送一张 <b>普通照片</b> 给我（推荐，Telegram 会自动压成高清省流图，手机滑起来最丝滑）；`,
+          `也支持发送 <b>≤ 8 MB</b> 的 JPG / PNG / WebP / AVIF 原图文件。`,
+          ``,
+          `<i>💡 也可回复任意图片发 <code>/setbg</code>，或发 <code>/setbg clear</code> 清除壁纸，<code>/cancel</code> 取消。</i>`,
+        ].join('\n'),
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+
     // Admin badge capture commands (/set or /setbadge, /resetbadge)
     if (isAdmin && (parsed?.cmd === 'set' || parsed?.cmd === 'setbadge')) {
+      await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
+      await env.TOPIC_MAP.delete(`await_verify_quiz:${uid}`);
       try {
         const captured = await extractStickersFromMessage(env, msg);
         if (captured) {
@@ -2817,6 +2996,7 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
     if (isAdmin && parsed?.cmd === 'cancel') {
       await env.TOPIC_MAP.delete(`await_badge:${uid}`);
       await env.TOPIC_MAP.delete(`await_verify_quiz:${uid}`);
+      await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
       await tgCall(env, 'sendMessage', { chat_id: msg.chat.id, text: '已取消当前录入流程。' });
       return;
     }
@@ -2824,6 +3004,7 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
     // Admin 2-step custom sticker quiz builder (/add or /addverify)
     if (isAdmin && (parsed?.cmd === 'add' || parsed?.cmd === 'addverify')) {
       await env.TOPIC_MAP.delete(`await_badge:${uid}`);
+      await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
       // 1-step shortcut: replying to a sticker with `/add 问题 | 正确 | 错1 | 错2 | 错3`
       let targetSticker = msg.reply_to_message?.sticker
         ? normalizeStickerObject(msg.reply_to_message.sticker)
@@ -2958,6 +3139,31 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
         return;
       }
 
+      const waitingWallpaper = await env.TOPIC_MAP.get(`await_wallpaper:${uid}`);
+      if (waitingWallpaper === '1') {
+        // Never swallow an owner's DM-mode reply to a visitor's forwarded message during the 5-min /setbg window
+        const repliedToVisitorDm =
+          msg.reply_to_message?.message_id &&
+          Boolean(await lookupDmMessageEntry(env, msg.reply_to_message.message_id).catch(() => null));
+        if (!repliedToVisitorDm) {
+          const extracted = extractWallpaperFromMessage(msg);
+          if (extracted?.error) {
+            await tgCall(env, 'sendMessage', {
+              chat_id: msg.chat.id,
+              text: `⚠️ ${extracted.error}`,
+            });
+            return;
+          }
+          if (extracted?.fileId) {
+            await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
+            await applyCapturedWallpaper(env, requestOrigin, msg.chat.id, extracted, config);
+            return;
+          }
+          // Non-image plain message: exit /setbg wait so normal commands or replies are never blocked
+          await env.TOPIC_MAP.delete(`await_wallpaper:${uid}`);
+        }
+      }
+
       const waitingBadge = await env.TOPIC_MAP.get(`await_badge:${uid}`);
       if (waitingBadge === '1') {
         try {
@@ -3073,7 +3279,12 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
                 lastPreview: '[命中 CAS 黑名单 · 已自动拦截]',
               }).catch(() => {});
               await invalidateVisitorSummaryCache(env).catch(() => {});
-              await recordBlockedSpam(env, config);
+              await recordBlockedSpam(env, config, {
+                reason: 'cas',
+                user: msg.from,
+                detail: cas.offenses ? `${cas.offenses}x` : '',
+                preview: msg.text || '/start',
+              });
               return;
             }
           }
@@ -3137,7 +3348,12 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
       if (!kwMuted) {
         const cooldownMins = Math.max(1, Number(config.pmBot.cooldownMinutes || 10));
         await env.TOPIC_MAP.put(`kw_spam_cool:${uid}`, '1', { expirationTtl: cooldownMins * 60 }).catch(() => {});
-        await recordBlockedSpam(env, config);
+        await recordBlockedSpam(env, config, {
+          reason: 'keyword',
+          user: msg.from,
+          detail: risk.matchedKeyword || '',
+          preview: msg.text || msg.caption || '',
+        });
       }
       return;
     }
@@ -3183,7 +3399,12 @@ export async function handleTelegramUpdate(update, env, requestOrigin) {
             lastPreview: '[命中 CAS 黑名单 · 已自动拦截]',
           }).catch(() => {});
           await invalidateVisitorSummaryCache(env).catch(() => {});
-          await recordBlockedSpam(env, config);
+          await recordBlockedSpam(env, config, {
+            reason: 'cas',
+            user: msg.from,
+            detail: cas.offenses ? `${cas.offenses}x` : '',
+            preview: msg.text || msg.caption || '',
+          });
           return;
         }
       }

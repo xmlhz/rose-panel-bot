@@ -2,7 +2,7 @@
 // Deployers never need to run manual SQL migrations: `ensureSchema(env)` runs idempotently
 // via `env.DB.batch([...])` and caches the resolved Promise per `env.DB` binding instance.
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA_DDL_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS meta (
@@ -97,6 +97,25 @@ const SCHEMA_DDL_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_music_tracks_order ON music_tracks(sort_order, added_at DESC)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_music_tracks_uniq_nonempty ON music_tracks(file_unique_id) WHERE file_unique_id != ''`,
+  `CREATE TABLE IF NOT EXISTS blocked_users (
+    uid              TEXT PRIMARY KEY,
+    first_blocked_at INTEGER NOT NULL,
+    last_blocked_at  INTEGER NOT NULL,
+    hit_count        INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS blocked_logs (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         TEXT NOT NULL UNIQUE,
+    uid        TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    username   TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL DEFAULT 'other',
+    detail     TEXT NOT NULL DEFAULT '',
+    preview    TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_blocked_logs_time ON blocked_logs(created_at DESC, seq DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_blocked_logs_uid ON blocked_logs(uid)`,
 ];
 
 const schemaInitCache = new WeakMap();

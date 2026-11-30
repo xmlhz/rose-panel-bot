@@ -9,16 +9,22 @@ import {
 } from '../src/worker/alerts.js';
 import {
   BLOCKED_DAILY_TTL_SECONDS,
+  BLOCKED_LOG_KEY,
+  MAX_BLOCKED_LOGS,
   assessIncomingRisk,
   assessProbationRisk,
   checkCasBlacklist,
   formatProbationReasons,
   getBlockedDateKey,
   getBlockedSpamCount,
+  getBlockedSpamOverview,
   getBlockedSpamToday,
+  getBlockedUniqueCount,
   isDomainAllowed,
   normalizeAntiSpamText,
+  purgeBlockedUserRecords,
   recordBlockedSpam,
+  sanitizeBlockedLogText,
 } from '../src/worker/antispam.js';
 import {
   MEDIA_TOKEN_BUCKET_SECONDS,
@@ -62,11 +68,13 @@ import {
   DEFAULT_MUSIC,
   DEFAULT_NAV_ORDER,
   DEFAULT_THEME_PRESET,
+  DEFAULT_WALLPAPER,
   DOCK_STYLE_IDS,
   LANGUAGE_IDS,
   MAX_MUSIC_TRACKS,
   THEME_PRESET_IDS,
   loadPanelConfig,
+  loadWallpaperConfigFast,
   normalizeChatRetentionDays,
   normalizeDockStyle,
   normalizeLanguage,
@@ -74,6 +82,8 @@ import {
   normalizeMusicSourceUrl,
   normalizeNavOrder,
   normalizeThemePreset,
+  normalizeWallpaper,
+  normalizeWallpaperUrl,
   resolveSupergroupId,
   sanitizeAdminConfig,
   sanitizePublicConfig,
@@ -89,19 +99,23 @@ import {
   saveDmMessageMap,
 } from '../src/worker/inbox.js';
 import worker, { WEBHOOK_ALLOWED_UPDATES } from '../src/worker/index.js';
-import { apiRequest } from '../web/src/lib/api.js';
+import { apiRequest, formatTimeAgo } from '../web/src/lib/api.js';
 import {
+  bucketKomariPingRecords,
   fetchKomariStatus,
   fetchProbeStatus,
   getDemoKomariNodes,
+  normalizeKomariBilling,
   normalizeKomariLatencyMap,
   normalizeNodeMetrics,
 } from '../src/worker/komari.js';
 import {
   clearMusicFilePathCache,
+  clearWallpaperFilePathCache,
   normalizeStickerObject,
   parseStickerPackName,
   resolveAudioMimeType,
+  resolveWallpaperMimeType,
 } from '../src/worker/telegram.js';
 import { renderTurnstileVerifyPage } from '../src/worker/turnstile.js';
 import {
@@ -7560,6 +7574,8 @@ describe('Cloudflare D1 storage layer, schema idempotency, map fallback & daily 
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
       .all();
     expect(tablesRes.results.map((r) => r.name)).toEqual([
+      'blocked_logs',
+      'blocked_users',
       'dm_map',
       'message_links',
       'messages',
@@ -9200,6 +9216,7 @@ describe('Theme presets & frosted glass dock style', () => {
       petWidget: 'auto',
       petTabs: ['profile', 'sites'],
       petGreeting: '',
+      wallpaper: DEFAULT_WALLPAPER,
     });
 
     // Legacy KV config without ui.themePreset / ui.dockStyle / ui.language falls back cleanly to rose + solid + auto
@@ -9217,6 +9234,15 @@ describe('Theme presets & frosted glass dock style', () => {
       petWidget: 'auto',
       petTabs: ['profile', 'sites'],
       petGreeting: '',
+      wallpaper: {
+        enabled: false,
+        src: '',
+        srcs: [],
+        scope: 'probe',
+        blur: 0,
+        veil: 0,
+        random: true,
+      },
     });
 
     // Saving valid preset + glass dock persists and survives reload; invalid inputs safely fall back
@@ -9699,6 +9725,7 @@ describe('Pre-release hygiene: unified command menus, dead config removal & stat
       'start',
       'panel',
       'set',
+      'setbg',
       'add',
       'resetbadge',
       'cancel',
@@ -11799,9 +11826,14 @@ describe('Security & stability hardening (v2.3.1)', () => {
         'https://panel.test'
       );
     }
-    // 1st hit writes kw_spam_cool + 2 spam stat keys = 3 KV puts; hits 2..10 do ZERO KV writes!
-    expect(kvOnly.putCount).toBe(3);
+    // 1st hit writes kw_spam_cool + 2 spam stat keys + stats:blocked_log = 4 KV puts; hits 2..10 do ZERO KV writes!
+    expect(kvOnly.putCount).toBe(4);
     expect(await getBlockedSpamCount(envKv)).toBe(1);
+    const kvOverview = await getBlockedSpamOverview(envKv);
+    expect(kvOverview.uniqueUsers).toBe(1);
+    expect(kvOverview.logs).toHaveLength(1);
+    expect(kvOverview.logs[0].reason).toBe('keyword');
+    expect(kvOverview.logs[0].uid).toBe('94001');
 
     // Part B: D1 mode — recordBlockedSpam writes 0 KV ops and preserves legacy KV baseline
     const kvWithD1 = makeCountedKV();
@@ -12105,5 +12137,857 @@ describe('Bilingual Panel Language (zh / en / auto)', () => {
     expect(describeDaylightStage(0.95, 'en').short).toBe('Day');
     expect(describeDaylightStage(0.05, 'en').short).toBe('Night');
     expect(formatSourceLabel('src_poster', 'en')).toBe('Share Poster');
+  });
+});
+
+describe('Per-owner unique blocked user count & recent 20 blocked logs', () => {
+  for (const mode of ['kv', 'd1']) {
+    it(`tracks deduplicated unique users, throttles same-(uid,reason) floods, caps at 20 logs, sanitizes attacker input, and purges on full clear [${mode}]`, async () => {
+      const kv = createMemoryKV();
+      const db = mode === 'd1' ? createD1Shim() : undefined;
+      const env = { TOPIC_MAP: kv, ...(db ? { DB: db } : {}), BOT_TOKEN: '123456:BLK', ADMIN_IDS: '10001' };
+      const cfg = DEFAULT_CONFIG;
+      const baseMs = Date.parse('2026-11-29T10:00:00Z');
+
+      // Sanitization strips control chars, bidi overrides, zero-width chars, and truncates to <= 80 chars
+      const dirty = `Hi\u202E\u200B\u0007${'x'.repeat(120)}`;
+      const cleaned = sanitizeBlockedLogText(dirty, 80);
+      expect(cleaned.length).toBeLessThanOrEqual(80);
+      expect(/[\u202E\u200B\u0007]/.test(cleaned)).toBe(false);
+
+      // Edit-guard flood from same UID within 60s increments total/today counters on every hit
+      // while writing only ONE log row and counting only ONE unique user
+      await recordBlockedSpam(env, cfg, new Date(baseMs), {
+        reason: 'edit_guard',
+        user: { id: 70001, first_name: 'Spam\u202EBot', username: '@spammer1' },
+        detail: 'link',
+        preview: 'https://evil.example/claim-free-usdt',
+      });
+      await recordBlockedSpam(env, cfg, new Date(baseMs + 5000), {
+        reason: 'edit_guard',
+        user: { id: 70001, first_name: 'SpamBot', username: 'spammer1' },
+        detail: 'link',
+        preview: 'https://evil.example/second-edit',
+      });
+      // Different reason from same UID still logs a row without incrementing uniqueUsers
+      await recordBlockedSpam(env, cfg, new Date(baseMs + 10000), {
+        reason: 'cas',
+        user: { id: 70001, first_name: 'SpamBot', username: 'spammer1' },
+        preview: '/start',
+      });
+
+      const mid = await getBlockedSpamOverview(env, cfg, new Date(baseMs + 15000));
+      expect(mid.total).toBe(3);
+      expect(mid.today).toBe(3);
+      expect(mid.uniqueUsers).toBe(1);
+      expect(mid.logs).toHaveLength(2);
+      expect(mid.logs[0].reason).toBe('cas');
+      expect(mid.logs[1].reason).toBe('edit_guard');
+      expect(mid.logs[1].username).toBe('spammer1');
+      expect(/[\u202E]/.test(mid.logs[1].name)).toBe(false);
+
+      // Same-ms ties + >20 logs prune deterministically to latest 20
+      const tieMs = baseMs + 120_000;
+      for (let i = 1; i <= 24; i += 1) {
+        await recordBlockedSpam(env, cfg, new Date(tieMs), {
+          reason: 'keyword',
+          uid: String(71000 + i),
+          name: `Bot ${i}`,
+          detail: 'ad',
+          preview: `promo #${i}`,
+        });
+      }
+
+      const full = await getBlockedSpamOverview(env, cfg, new Date(tieMs));
+      expect(full.uniqueUsers).toBe(25);
+      expect(full.logs).toHaveLength(MAX_BLOCKED_LOGS);
+      // Most recent entry is retained at head after tie-break prune
+      expect(full.logs[0].uid).toBe('71024');
+
+      // Full purge removes that UID's blocked_logs entries (name/preview) while preserving lifetime uniqueUsers
+      await purgeBlockedUserRecords(env, '71024');
+      const afterPurge = await getBlockedSpamOverview(env, cfg, new Date(tieMs));
+      expect(afterPurge.logs.some((l) => l.uid === '71024')).toBe(false);
+      expect(afterPurge.uniqueUsers).toBe(25);
+
+      // formatTimeAgo handles numeric epoch ms timestamps cleanly (prevents "Unknown" on blocked-log rows)
+      expect(formatTimeAgo(Date.now() - 120_000, 'zh')).toBe('2 分钟前');
+      expect(formatTimeAgo(Date.now() - 120_000, 'en')).toBe('2m ago');
+    });
+  }
+
+  it('idempotently merges legacy KV blocked logs into D1 without double-counting even after transient D1 fallback', async () => {
+    const kv = createMemoryKV();
+    const envKvOnly = { TOPIC_MAP: kv };
+    const t0 = Date.parse('2026-11-29T08:00:00Z');
+    await recordBlockedSpam(envKvOnly, DEFAULT_CONFIG, new Date(t0), {
+      reason: 'cas',
+      uid: '80001',
+      name: 'Legacy Spammer',
+      preview: 'old ad',
+    });
+    await recordBlockedSpam(envKvOnly, DEFAULT_CONFIG, new Date(t0 + 1000), {
+      reason: 'keyword',
+      uid: '80002',
+      name: 'Legacy Two',
+      preview: 'old kw',
+    });
+
+    // Upgrade to D1 on the same KV
+    const db = createD1Shim();
+    const envD1 = { TOPIC_MAP: kv, DB: db };
+    // Repeat block of 80001 + brand new 80003 in D1
+    await recordBlockedSpam(envD1, DEFAULT_CONFIG, new Date(t0 + 120_000), {
+      reason: 'keyword',
+      uid: '80001',
+      name: 'Legacy Spammer',
+      preview: 'repeat in d1',
+    });
+    await recordBlockedSpam(envD1, DEFAULT_CONFIG, new Date(t0 + 121_000), {
+      reason: 'honeypot',
+      uid: '80003',
+      name: 'D1 New',
+      preview: 'trap',
+    });
+
+    // Repeated reads must remain idempotent and deduplicate 80001 across KV & D1 (3 unique, not 4!)
+    const ov1 = await getBlockedSpamOverview(envD1, DEFAULT_CONFIG, new Date(t0 + 125_000));
+    const ov2 = await getBlockedSpamOverview(envD1, DEFAULT_CONFIG, new Date(t0 + 125_000));
+    expect(ov1.uniqueUsers).toBe(3);
+    expect(ov2.uniqueUsers).toBe(3);
+    expect(ov1.total).toBe(4);
+    expect(ov1.logs.map((l) => l.uid)).toEqual(['80003', '80001', '80002', '80001']);
+
+    // Simulate a later transient D1 fallback writing a new entry into KV
+    await recordBlockedSpam(envKvOnly, DEFAULT_CONFIG, new Date(t0 + 200_000), {
+      reason: 'verify_fail',
+      uid: '80004',
+      name: 'Fallback User',
+      preview: 'fallback',
+    });
+    const ov3 = await getBlockedSpamOverview(envD1, DEFAULT_CONFIG, new Date(t0 + 205_000));
+    expect(ov3.uniqueUsers).toBe(4);
+    expect(ov3.logs[0].uid).toBe('80004');
+    expect((await getBlockedUniqueCount(envD1)).uniqueUsers).toBe(4);
+  });
+
+  it('enforces admin-only auth on /api/admin/blocked-logs and omits blockedUniqueUsers from guest /api/bootstrap', async () => {
+    const kv = createMemoryKV();
+    const db = createD1Shim();
+    const env = { TOPIC_MAP: kv, DB: db, BOT_TOKEN: '123456:TEST_BLK', ADMIN_IDS: '10001', DEV_PREVIEW: 'true' };
+
+    await upsertVisitorProfile(env, { id: 81001, first_name: 'KnownSpammer', username: 'knownsp' });
+    await kv.put('banned:81001', '1');
+    await recordBlockedSpam(env, DEFAULT_CONFIG, {
+      reason: 'cas',
+      uid: '81001',
+      preview: 'cas hit',
+    });
+    await recordBlockedSpam(env, DEFAULT_CONFIG, {
+      reason: 'keyword',
+      uid: '81002',
+      name: 'NoProfileUser',
+      detail: 'free-u',
+      preview: 'free-u promo',
+    });
+
+    // Guest is blocked from /api/admin/blocked-logs and never sees blockedUniqueUsers in /api/bootstrap
+    const guestLogsRes = await worker.fetch(
+      new Request('http://localhost:8787/api/admin/blocked-logs', { headers: { 'X-Dev-Role': 'visitor' } }),
+      env
+    );
+    expect(guestLogsRes.status).toBe(403);
+
+    const guestBootRes = await worker.fetch(
+      new Request('http://localhost:8787/api/bootstrap', { headers: { 'X-Dev-Role': 'visitor' } }),
+      env
+    );
+    const guestBoot = await guestBootRes.json();
+    expect(guestBoot.blockedUniqueUsers).toBeUndefined();
+
+    // Admin gets enriched logs with hasProfile, banned, and fallback name lookup
+    const adminLogsRes = await worker.fetch(
+      new Request('http://localhost:8787/api/admin/blocked-logs', { headers: { 'X-Dev-Role': 'admin' } }),
+      env
+    );
+    expect(adminLogsRes.status).toBe(200);
+    const adminLogs = await adminLogsRes.json();
+    expect(adminLogs.ok).toBe(true);
+    expect(adminLogs.uniqueUsers).toBe(2);
+    expect(adminLogs.logs).toHaveLength(2);
+    const row1 = adminLogs.logs.find((l) => l.uid === '81001');
+    const row2 = adminLogs.logs.find((l) => l.uid === '81002');
+    expect(row1.hasProfile).toBe(true);
+    expect(row1.banned).toBe(true);
+    expect(row1.name).toBe('KnownSpammer');
+    expect(row2.hasProfile).toBe(false);
+    expect(row2.banned).toBe(false);
+
+    const adminBootRes = await worker.fetch(
+      new Request('http://localhost:8787/api/bootstrap', { headers: { 'X-Dev-Role': 'admin' } }),
+      env
+    );
+    const adminBoot = await adminBootRes.json();
+    expect(adminBoot.blockedUniqueUsers).toBe(2);
+  });
+});
+
+describe('Probe billing (Komari-only) & 12-slot ping latency heatmap', () => {
+  it('normalizes Komari billing edge cases cleanly and never attaches billing to non-Komari generic JSON probes', () => {
+    const nowMs = Date.parse('2026-11-29T12:00:00Z');
+    expect(
+      normalizeKomariBilling(
+        { price: -1, billing_cycle: 30, currency: '$', expired_at: '2226-09-05T00:00:00Z', auto_renewal: true },
+        nowMs
+      )
+    ).toEqual({
+      isFree: true,
+      price: null,
+      currency: '$',
+      billingCycle: 30,
+      expiredAt: null,
+      isLongTerm: true,
+      autoRenewal: true,
+    });
+
+    // price=0 with real expiry keeps expiredAt without pretending to be free
+    const zeroPriceWithExp = normalizeKomariBilling(
+      { price: 0, billing_cycle: 30, currency: '¥', expired_at: '2026-12-20T00:00:00Z' },
+      nowMs
+    );
+    expect(zeroPriceWithExp.isFree).toBe(false);
+    expect(zeroPriceWithExp.price).toBeNull();
+    expect(zeroPriceWithExp.expiredAt).toBe('2026-12-20T00:00:00.000Z');
+
+    // Go zero-time and unset price returns null
+    expect(
+      normalizeKomariBilling({ price: 0, billing_cycle: 0, expired_at: '0001-01-01T00:00:00Z' }, nowMs)
+    ).toBeNull();
+
+    // Paid node truncates long currency text and keeps exact 2-decimal price
+    const paid = normalizeKomariBilling(
+      { price: 12.345, billing_cycle: 365, currency: 'USDTEXTRA', expired_at: '2027-05-01T00:00:00Z' },
+      nowMs
+    );
+    expect(paid.price).toBe(12.35);
+    expect(paid.currency).toBe('USDT');
+    expect(paid.billingCycle).toBe(365);
+
+    // Shared normalizeNodeMetrics must never invent billing
+    const shared = normalizeNodeMetrics({ uuid: 'x', name: 'Generic', price: 99 });
+    expect(shared.billing).toBeUndefined();
+  });
+
+  it('buckets ping records onto aligned 5-min slots, separating 100% outage [null, 100] from empty null slots', () => {
+    // 12:02:30Z -> aligned endBoundary = 12:05:00Z, slotStart = 11:05:00Z (12 x 5m slots)
+    const nowMs = Date.parse('2026-11-29T12:02:30Z');
+    const res = bucketKomariPingRecords(
+      [
+        // Slot 0 (11:05-11:10): two healthy samples -> avg 50, loss 0
+        { task_id: 8, time: '2026-11-29T11:06:00Z', value: 40 },
+        { task_id: 8, time: '2026-11-29T11:08:00Z', value: 60 },
+        // Slot 1 (11:10-11:15): no samples -> null
+        // Slot 2 (11:15-11:20): 100% loss (-1) -> [null, 100] (NEVER null!)
+        { task_id: 8, time: '2026-11-29T11:16:00Z', value: -1 },
+        { task_id: 8, time: '2026-11-29T11:18:00Z', value: -1 },
+        // Slot 3 (11:20-11:25): 1 ok (120) + 1 fail (-1) -> [120, 50]
+        { task_id: 8, time: '2026-11-29T11:21:00Z', value: 120 },
+        { task_id: 8, time: '2026-11-29T11:22:00Z', value: -1 },
+        // Clock-ahead sample (+1 min past endBoundary) clamps into newest slot 11
+        { task_id: 8, time: '2026-11-29T12:06:00Z', value: 88 },
+      ],
+      { nowMs }
+    );
+
+    expect(res.slotMs).toBe(300_000);
+    expect(res.slotStart).toBe(Date.parse('2026-11-29T11:05:00Z'));
+    const slots = res.byTask['8'];
+    expect(slots).toHaveLength(12);
+    expect(slots[0]).toEqual([50, 0]);
+    expect(slots[1]).toBeNull();
+    expect(slots[2]).toEqual([null, 100]);
+    expect(slots[3]).toEqual([120, 50]);
+    expect(slots[11]).toEqual([88, 0]);
+
+    // Ascending arrays exceeding 2500 records keep the newest tail instead of dropping latest slots
+    const bigAsc = [];
+    for (let i = 0; i < 2500; i += 1) {
+      bigAsc.push({
+        task_id: 9,
+        time: new Date(Date.parse('2026-11-29T11:06:00Z') + i * 1200).toISOString(),
+        value: 30,
+      });
+    }
+    for (let i = 0; i < 100; i += 1) {
+      bigAsc.push({
+        task_id: 9,
+        time: new Date(Date.parse('2026-11-29T12:01:00Z') + i * 1000).toISOString(),
+        value: 99,
+      });
+    }
+    const bigRes = bucketKomariPingRecords(bigAsc, { nowMs });
+    expect(bigRes.byTask['9'][11]).toEqual([99, 0]);
+  });
+
+  it('keeps 15-second Komari rpc2 probe cache working when no ping tasks exist', async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCount = 0;
+    globalThis.fetch = vi.fn(async (_url, opts) => {
+      fetchCount += 1;
+      const body = JSON.parse(opts?.body || '{}');
+      if (body.method === 'common:getNodes') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { n1: { name: 'Plain Node' } } }), {
+          status: 200,
+        });
+      }
+      if (body.method === 'common:getNodesLatestStatus') {
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 2, result: { n1: { online: true, cpu: 10, uptime: 100 } } }),
+          { status: 200 }
+        );
+      }
+      if (body.method === 'public:getPingMetricStats') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stats: [] } }), { status: 200 });
+      }
+      if (body.method === 'public:getPublicPingTasks') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: [] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    try {
+      const kv = createMemoryKV();
+      const env = { TOPIC_MAP: kv };
+      const probeCfg = { ...DEFAULT_CONFIG.probe, url: 'https://komari-noping.example.com' };
+
+      const first = await fetchProbeStatus(env, probeCfg);
+      expect(first.cached).toBeUndefined();
+      expect(first.nodes).toHaveLength(1);
+      const callsAfterFirst = fetchCount;
+
+      const second = await fetchProbeStatus(env, probeCfg);
+      expect(second.cached).toBe(true);
+      expect(fetchCount).toBe(callsAfterFirst);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('reuses 5-min heatmap slots across 15s metric refreshes, skips slots when includeSlots:false, and isolates billing/hidden nodes between admin and public cache reads in both orderings', async () => {
+    const origFetch = globalThis.fetch;
+    let getRecordsCalls = 0;
+
+    globalThis.fetch = vi.fn(async (_url, opts) => {
+      const body = JSON.parse(opts?.body || '{}');
+      if (body.method === 'common:getNodes') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              'n-pub': {
+                name: 'Tokyo Public',
+                region: '🇯🇵',
+                price: 10,
+                billing_cycle: 30,
+                currency: '$',
+                expired_at: '2026-12-15T00:00:00Z',
+                auto_renewal: true,
+              },
+              'n-hid': {
+                name: 'Secret Node',
+                region: '🇸🇬',
+                hidden: true,
+                price: 50,
+                billing_cycle: 30,
+                currency: '$',
+                expired_at: '2026-12-20T00:00:00Z',
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (body.method === 'common:getNodesLatestStatus') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            result: {
+              'n-pub': { online: true, cpu: 12, ram: 100, ram_total: 1000, uptime: 3600 },
+              'n-hid': { online: true, cpu: 5, ram: 50, ram_total: 1000, uptime: 3600 },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (body.method === 'public:getPingMetricStats') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              stats: [
+                { entity_id: 'n-pub', task_id: '17', name: '浙江移动', type: 'tcp', avg: 48, min: 40, max: 60, latest: 46, loss: 0 },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (body.method === 'public:getPublicPingTasks') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: [] }), { status: 200 });
+      }
+      if (body.method === 'common:getRecords') {
+        getRecordsCalls += 1;
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              records: [{ task_id: 17, time: new Date().toISOString(), value: 46 }],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    try {
+      // 1. includeSlots: false (cron / test path) makes ZERO common:getRecords calls
+      const kvAlerts = createMemoryKV();
+      await fetchProbeStatus(
+        { TOPIC_MAP: kvAlerts },
+        { ...DEFAULT_CONFIG.probe, url: 'https://komari.example.com' },
+        { forceRefresh: true, skipCacheWrite: true, includeSlots: false }
+      );
+      expect(getRecordsCalls).toBe(0);
+
+      // 2. Ordering A: Admin populates shared cache first -> Visitor gets stripped billing & no hidden nodes
+      const kvA = createMemoryKV();
+      const envA = { TOPIC_MAP: kvA, BOT_TOKEN: '123456:TEST_PROBE', ADMIN_IDS: '10001', DEV_PREVIEW: 'true' };
+      await savePanelConfig(envA, {
+        probe: { provider: 'komari', url: 'https://komari.example.com', visibility: 'public', billingVisibility: 'admin' },
+      });
+
+      const adminFirst = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'admin' } }), envA)
+      ).json();
+      expect(getRecordsCalls).toBe(1);
+      expect(adminFirst.nodes).toHaveLength(2);
+      const adminPub = adminFirst.nodes.find((n) => n.uuid === 'n-pub');
+      expect(adminPub.billing.price).toBe(10);
+      expect(adminPub.latency[0].slots).toHaveLength(12);
+
+      const visitorSecond = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'visitor' } }), envA)
+      ).json();
+      expect(visitorSecond.cached).toBe(true);
+      expect(visitorSecond.nodes).toHaveLength(1);
+      expect(visitorSecond.nodes[0].uuid).toBe('n-pub');
+      expect(visitorSecond.nodes[0].billing).toBeUndefined();
+      expect(visitorSecond.nodes[0].latency[0].slots).toHaveLength(12);
+
+      // Expire the 15s metric cache while keeping 5-min slotsFetchedAt fresh -> metric refreshes with 0 getRecords calls!
+      const rawCache = JSON.parse(await kvA.get('cache:komari_probe'));
+      rawCache.cachedAt = Date.now() - 30_000;
+      await kvA.put('cache:komari_probe', JSON.stringify(rawCache));
+      const refreshed = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'admin' } }), envA)
+      ).json();
+      expect(getRecordsCalls).toBe(1); // Reused 5-min slots with ZERO new getRecords calls!
+      expect(refreshed.nodes.find((n) => n.uuid === 'n-pub').latency[0].slots).toHaveLength(12);
+
+      // 3. Ordering B: Visitor populates shared cache first -> Admin still receives full billing on cache hit!
+      const kvB = createMemoryKV();
+      const envB = { TOPIC_MAP: kvB, BOT_TOKEN: '123456:TEST_PROBE', ADMIN_IDS: '10001', DEV_PREVIEW: 'true' };
+      await savePanelConfig(envB, {
+        probe: { provider: 'komari', url: 'https://komari.example.com', visibility: 'public', billingVisibility: 'admin' },
+      });
+
+      const visitorFirst = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'visitor' } }), envB)
+      ).json();
+      expect(visitorFirst.nodes).toHaveLength(1);
+      expect(visitorFirst.nodes[0].billing).toBeUndefined();
+
+      const adminSecond = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'admin' } }), envB)
+      ).json();
+      expect(adminSecond.cached).toBe(true);
+      expect(adminSecond.nodes).toHaveLength(2);
+      expect(adminSecond.nodes.find((n) => n.uuid === 'n-pub').billing.price).toBe(10);
+
+      // Enabling billingVisibility='public' exposes billing to visitors while still keeping hidden nodes private
+      await savePanelConfig(envB, { probe: { billingVisibility: 'public' } });
+      const visitorPublic = await (
+        await worker.fetch(new Request('http://localhost:8787/api/probe', { headers: { 'X-Dev-Role': 'visitor' } }), envB)
+      ).json();
+      expect(visitorPublic.nodes).toHaveLength(1);
+      expect(visitorPublic.nodes[0].billing.price).toBe(10);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe('Custom Wallpaper (/setbg, server-owned fileId, /api/wallpaper proxy & probe scope privacy)', () => {
+  it('validates https-only URLs, prevents client fileId injection, survives PUT round-trips, and guards stale Settings', async () => {
+    expect(normalizeWallpaperUrl('https://cdn.example.com/bg.webp')).toBe('https://cdn.example.com/bg.webp');
+    expect(normalizeWallpaperUrl('http://insecure.example.com/bg.jpg')).toBe('');
+    expect(normalizeWallpaperUrl('javascript:alert(1)')).toBe('');
+    expect(normalizeWallpaperUrl('https://cdn.example.com/a"b.jpg')).toBe('');
+    expect(normalizeWallpaperUrl('https://cdn.example.com/a)b.jpg')).toBe('');
+
+    const kv = createMemoryKV();
+    const env = { TOPIC_MAP: kv, BOT_TOKEN: '123456:WP_TEST', ADMIN_IDS: '10001', DEV_PREVIEW: 'true' };
+
+    // 1. Client PUT cannot inject an arbitrary fileId
+    const injectRes = await worker.fetch(
+      new Request('http://localhost:8787/api/admin/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Dev-Role': 'admin' },
+        body: JSON.stringify({
+          ui: {
+            wallpaper: {
+              mode: 'telegram',
+              fileId: 'AgACAgUAAxkBAAI_INJECTED_ATTACKER_FILEID_12345',
+              blur: 10,
+              veil: 50,
+            },
+          },
+        }),
+      }),
+      env
+    );
+    expect(injectRes.status).toBe(200);
+    const afterInject = await loadPanelConfig(env);
+    expect(afterInject.ui.wallpaper.fileId).toBe('');
+    expect(afterInject.ui.wallpaper.mode).toBe('off');
+
+    // 2. Server-owned /setbg saves fileId & updatedAt cleanly
+    const tgCalls = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, opts) => {
+      const s = String(url);
+      if (s.includes('/sendMessage')) {
+        tgCalls.push(JSON.parse(opts.body));
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
+    });
+
+    try {
+      // Oversized > 8MB document is rejected
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 10,
+            from: { id: 10001, first_name: 'Owner' },
+            chat: { id: 10001, type: 'private' },
+            caption: '/setbg',
+            document: {
+              file_id: 'BQACAgUAAxkBAAI_HUGE_FILE_1234567890',
+              mime_type: 'image/png',
+              file_name: '5k.png',
+              file_size: 12 * 1024 * 1024,
+            },
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      expect(tgCalls[tgCalls.length - 1].text).toContain('8 MB');
+      expect((await loadPanelConfig(env)).ui.wallpaper.fileId).toBe('');
+
+      // Valid photo with caption /setbg is accepted and stored
+      await handleTelegramUpdate(
+        {
+          message: {
+            message_id: 11,
+            from: { id: 10001, first_name: 'Owner' },
+            chat: { id: 10001, type: 'private' },
+            caption: '/setbg',
+            photo: [
+              { file_id: 'AgACAgUAAxkBAAI_SMALL_11111111111111', file_size: 20000 },
+              { file_id: 'AgACAgUAAxkBAAI_VALID_WALLPAPER_222222', file_size: 260000 },
+            ],
+          },
+        },
+        env,
+        'https://panel.test'
+      );
+      const afterSetBg = await loadPanelConfig(env);
+      expect(afterSetBg.ui.wallpaper.mode).toBe('telegram');
+      expect(afterSetBg.ui.wallpaper.fileId).toBe('AgACAgUAAxkBAAI_VALID_WALLPAPER_222222');
+      expect(afterSetBg.ui.wallpaper.updatedAt).toBeGreaterThan(0);
+
+      // Admin config exposes hasFile=true and NEVER exposes raw fileId
+      const adminSnap = sanitizeAdminConfig(afterSetBg, env);
+      expect(adminSnap.ui.wallpaper.hasFile).toBe(true);
+      expect(adminSnap.ui.wallpaper.fileId).toBeUndefined();
+
+      // 3. Stale Settings PUT (baseUpdatedAt: 0 < updatedAt) does NOT revert or clear a newer /setbg upload
+      await worker.fetch(
+        new Request('http://localhost:8787/api/admin/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Dev-Role': 'admin' },
+          body: JSON.stringify({
+            profile: { bio: 'updated bio' },
+            ui: { wallpaper: { mode: 'off', clearFile: true, blur: 8, veil: 60, baseUpdatedAt: 0 } },
+          }),
+        }),
+        env
+      );
+      const afterStalePut = await loadPanelConfig(env);
+      expect(afterStalePut.ui.wallpaper.mode).toBe('telegram');
+      expect(afterStalePut.ui.wallpaper.fileId).toBe('AgACAgUAAxkBAAI_VALID_WALLPAPER_222222');
+      expect(afterStalePut.ui.wallpaper.blur).toBe(8);
+      expect(afterStalePut.ui.wallpaper.veil).toBe(60);
+
+      // 4. Fresh Settings PUT turning mode='off' keeps fileId intact so toggling back on works!
+      await worker.fetch(
+        new Request('http://localhost:8787/api/admin/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Dev-Role': 'admin' },
+          body: JSON.stringify({
+            ui: { wallpaper: { mode: 'off', baseUpdatedAt: afterStalePut.ui.wallpaper.updatedAt } },
+          }),
+        }),
+        env
+      );
+      const afterOff = await loadPanelConfig(env);
+      expect(afterOff.ui.wallpaper.mode).toBe('off');
+      expect(afterOff.ui.wallpaper.fileId).toBe('AgACAgUAAxkBAAI_VALID_WALLPAPER_222222');
+
+      // Turn back on without re-uploading
+      await worker.fetch(
+        new Request('http://localhost:8787/api/admin/config', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Dev-Role': 'admin' },
+          body: JSON.stringify({
+            ui: { wallpaper: { mode: 'telegram', baseUpdatedAt: afterOff.ui.wallpaper.updatedAt } },
+          }),
+        }),
+        env
+      );
+      const afterBackOn = await loadPanelConfig(env);
+      expect(afterBackOn.ui.wallpaper.mode).toBe('telegram');
+
+      // 5. Public config hides probe-scoped wallpaper when probe tab is hidden for non-admins
+      await savePanelConfig(env, { probe: { visibility: 'private', url: 'https://komari.example.com' } });
+      const latestCfg = await loadPanelConfig(env);
+      const guestPub = sanitizePublicConfig(latestCfg, env, false, 'https://panel.test');
+      const adminPub = sanitizePublicConfig(latestCfg, env, true, 'https://panel.test');
+      expect(guestPub.ui.wallpaper.enabled).toBe(false);
+      expect(guestPub.ui.wallpaper.src).toBe('');
+      expect(adminPub.ui.wallpaper.enabled).toBe(true);
+      expect(adminPub.ui.wallpaper.src).toMatch(/^\/api\/wallpaper\?id=wp_[a-z0-9]+&v=\d+$/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('streams /api/wallpaper with strict image whitelist, nosniff, and immutable vs no-store version cache headers', async () => {
+    clearWallpaperFilePathCache();
+    expect(resolveWallpaperMimeType('photos/bg.webp')).toBe('image/webp');
+    expect(resolveWallpaperMimeType('photos/bg.jpg')).toBe('image/jpeg');
+    expect(resolveWallpaperMimeType('photos/anim.gif')).toBe('');
+    expect(resolveWallpaperMimeType('photos/xss.svg')).toBe('');
+
+    const kv = createMemoryKV();
+    const env = { TOPIC_MAP: kv, BOT_TOKEN: '123456:WP_PROXY', ADMIN_IDS: '10001' };
+    const ts = 1795950000123;
+    await savePanelConfig(
+      env,
+      { ui: { wallpaper: { mode: 'telegram', fileId: 'AgACAgUAAxkBAAI_PROXY_FILE_333333', updatedAt: ts } } },
+      { allowServerWallpaper: true }
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/getFile')) {
+        return new Response(
+          JSON.stringify({ ok: true, result: { file_path: 'photos/wall.webp', file_size: 4096 } }),
+          { status: 200 }
+        );
+      }
+      if (s.includes('/file/bot123456:WP_PROXY/photos/wall.webp')) {
+        return new Response(new Uint8Array([82, 73, 70, 70]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': '4' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    try {
+      // Matching ?v= gets immutable long cache + whitelisted image/webp + nosniff (ignoring upstream octet-stream!)
+      const matchRes = await worker.fetch(new Request(`https://panel.test/api/wallpaper?v=${ts}`), env);
+      expect(matchRes.status).toBe(200);
+      expect(matchRes.headers.get('Content-Type')).toBe('image/webp');
+      expect(matchRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(matchRes.headers.get('Cache-Control')).toContain('immutable');
+
+      // Multi-photo gallery: ?id= selects specific photo without exposing fileId, and multi-URL parses newline list
+      const multiSaved = await savePanelConfig(
+        env,
+        {
+          ui: {
+            wallpaper: {
+              mode: 'telegram',
+              files: [
+                { id: 'wp_aaa111', fileId: 'AgACAgUAAxkBAAI_PROXY_FILE_333333', updatedAt: ts },
+                { id: 'wp_bbb222', fileId: 'AgACAgUAAxkBAAI_PROXY_FILE_444444', updatedAt: ts + 10 },
+              ],
+              updatedAt: ts + 10,
+            },
+          },
+        },
+        { allowServerWallpaper: true }
+      );
+      const multiPub = sanitizePublicConfig(multiSaved, env, true, 'https://panel.test');
+      expect(multiPub.ui.wallpaper.srcs).toEqual([
+        `/api/wallpaper?id=wp_aaa111&v=${ts}`,
+        `/api/wallpaper?id=wp_bbb222&v=${ts + 10}`,
+      ]);
+      const byIdRes = await worker.fetch(
+        new Request(`https://panel.test/api/wallpaper?id=wp_aaa111&v=${ts}`),
+        env
+      );
+      expect(byIdRes.status).toBe(200);
+
+      // Mismatched ?v= on a private-probe wallpaper returns 404 (prevents unauthenticated discovery & DoS)
+      const privateMissRes = await worker.fetch(new Request('https://panel.test/api/wallpaper?v=9999999'), env);
+      expect(privateMissRes.status).toBe(404);
+      expect(privateMissRes.headers.get('Cache-Control')).toBe('no-store');
+
+      // On a public wallpaper, mismatched ?v= returns 302 redirect to canonical ?v= with ZERO Telegram fetches
+      await savePanelConfig(env, { probe: { visibility: 'public', url: 'https://komari.example.com' } });
+      const redirectRes = await worker.fetch(
+        new Request('https://panel.test/api/wallpaper?id=wp_aaa111&v=random999'),
+        env
+      );
+      expect(redirectRes.status).toBe(302);
+      expect(redirectRes.headers.get('Location')).toBe(`/api/wallpaper?id=wp_aaa111&v=${ts}`);
+      expect(redirectRes.headers.get('Cache-Control')).toBe('no-store');
+
+      // Multi-line URL mode strips invalid lines and exposes clean https:// srcs array
+      const urlSaved = await savePanelConfig(env, {
+        ui: {
+          wallpaper: {
+            mode: 'url',
+            url: 'https://ooo.rose999.ccwu.cc/random-bg/xiaohongshu\nhttp://bad.example.com/x.jpg\nhttps://cdn.example.com/2.webp',
+            baseUpdatedAt: ts + 10,
+          },
+        },
+      });
+      const urlPub = sanitizePublicConfig(urlSaved, env, false, 'https://panel.test');
+      expect(urlPub.ui.wallpaper.srcs).toEqual([
+        'https://ooo.rose999.ccwu.cc/random-bg/xiaohongshu',
+        'https://cdn.example.com/2.webp',
+      ]);
+
+      // Fast loader skips D1 and reads KV wallpaper directly
+      const fastWp = await loadWallpaperConfigFast(env);
+      expect(fastWp.fileId).toBe('AgACAgUAAxkBAAI_PROXY_FILE_333333');
+
+      // Turning mode off immediately returns 404 from /api/wallpaper
+      await savePanelConfig(env, { ui: { wallpaper: { mode: 'off', baseUpdatedAt: ts + 10 } } });
+      const offRes = await worker.fetch(new Request(`https://panel.test/api/wallpaper?v=${ts}`), env);
+      expect(offRes.status).toBe(404);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearWallpaperFilePathCache();
+    }
+  });
+
+  it('clears await_wallpaper when admin switches to /set or /add so sticker capture is never blocked', async () => {
+    const kv = createMemoryKV();
+    const env = {
+      BOT_TOKEN: '123456:TEST_TOKEN',
+      WEBHOOK_SECRET: 'sec_test',
+      ADMIN_IDS: '999',
+      TOPIC_MAP: kv,
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/sendMessage')) {
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
+    });
+
+    try {
+      const sendUpdate = (message) =>
+        worker.fetch(
+          new Request('https://panel.test/webhook', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Telegram-Bot-Api-Secret-Token': 'sec_test',
+            },
+            body: JSON.stringify({ update_id: Math.floor(Math.random() * 1e6), message }),
+          }),
+          env
+        );
+
+      // 1. Admin enters /setbg wait state
+      await sendUpdate({
+        message_id: 101,
+        chat: { id: 999, type: 'private' },
+        from: { id: 999, is_bot: false, first_name: 'Owner' },
+        text: '/setbg',
+      });
+      expect(await kv.get('await_wallpaper:999')).toBe('1');
+
+      // 2. Admin changes mind and runs /set, then sends a sticker
+      await sendUpdate({
+        message_id: 102,
+        chat: { id: 999, type: 'private' },
+        from: { id: 999, is_bot: false, first_name: 'Owner' },
+        text: '/set',
+      });
+      expect(await kv.get('await_wallpaper:999')).toBeNull();
+      expect(await kv.get('await_badge:999')).toBe('1');
+
+      await sendUpdate({
+        message_id: 103,
+        chat: { id: 999, type: 'private' },
+        from: { id: 999, is_bot: false, first_name: 'Owner' },
+        sticker: {
+          file_id: 'CAACAgUAAxkBAAI_BADGE_TEST_1',
+          file_unique_id: 'uniq_badge_1',
+          is_animated: false,
+          is_video: false,
+          emoji: '🌹',
+        },
+      });
+      const cfg = await loadPanelConfig(env);
+      expect(cfg.profile.emblem.type).toBe('tg_sticker');
+      expect(cfg.profile.emblem.fileId).toBe('CAACAgUAAxkBAAI_BADGE_TEST_1');
+
+      // 3. Re-enter /setbg and switch to /add -> await_wallpaper must also be cleared
+      await sendUpdate({
+        message_id: 104,
+        chat: { id: 999, type: 'private' },
+        from: { id: 999, is_bot: false, first_name: 'Owner' },
+        text: '/setbg',
+      });
+      expect(await kv.get('await_wallpaper:999')).toBe('1');
+
+      await sendUpdate({
+        message_id: 105,
+        chat: { id: 999, type: 'private' },
+        from: { id: 999, is_bot: false, first_name: 'Owner' },
+        text: '/add',
+      });
+      expect(await kv.get('await_wallpaper:999')).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -472,10 +472,11 @@ export async function runProbeAlerts(env, scheduledTime = Date.now(), options = 
     return { skipped: true, reason: 'interval', events: [] };
   }
 
-  // Always bypass probe cache writes so cron checks never burn KV free-tier write quota
+  // Always bypass probe cache writes and ping slot fan-out so cron checks stay lightweight
   const probeStatus = await fetchProbeStatus(env, probe, {
     forceRefresh: true,
     skipCacheWrite: true,
+    includeSlots: false,
   });
   if (probeStatus.demo || !probeStatus.configured) {
     return { skipped: true, reason: 'unconfigured_or_demo', events: [] };

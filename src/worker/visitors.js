@@ -6,6 +6,7 @@
 //   verified:<uid> -> "trusted" | "turnstile:v1" | "quiz:v1"
 //   history:<uid>  -> JSON { photos: [], links: [], pmMessageIds: [] }
 
+import { purgeBlockedUserRecords } from './antispam.js';
 import { resolveSupergroupId, safeGetJSON, safePutJSON } from './config.js';
 import { HISTORY_CACHE_TTL_SECONDS, getStore } from './store/index.js';
 
@@ -715,6 +716,9 @@ export async function clearVisitorHistory(env, userId, mode = 'archive', tgCallF
 
   // Clear message store (KV or D1) & reset profile counters
   await store.clearHistory(uid, mode);
+  if (mode === 'full') {
+    await purgeBlockedUserRecords(env, uid).catch(() => {});
+  }
   rec.msg_count = 0;
   rec.visitor_msg_count = 0;
   rec.admin_msg_count = 0;

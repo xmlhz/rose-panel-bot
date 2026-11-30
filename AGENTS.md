@@ -68,7 +68,7 @@ When a user asks you to **upgrade / overwrite an existing RosePanel Bot deployme
 ## Architecture Quick Reference for Extensions
 
 - `src/worker/index.js` — Cloudflare Worker entrypoint (`/health`, `/setup`, `/webhook`, `/verify`, `/verify-submit`, `/api/*`, `ASSETS`, daily D1 expired map cleanup in `scheduled`).
-- `src/worker/store/` — Dual-mode storage layer (`index.js` `getStore(env)` -> D1 when `env.DB` is bound, KV otherwise; `kvStore.js`, `d1Schema.js` schema v3, `d1Store.js`, `musicStore.js` atomic D1 / locked KV playlist tracks, `migrate.js` lazy & batched KV-to-D1 migration).
+- `src/worker/store/` — Dual-mode storage layer (`index.js` `getStore(env)` -> D1 when `env.DB` is bound, KV otherwise; `kvStore.js`, `d1Schema.js` schema v4 including `blocked_users` & `blocked_logs`, `d1Store.js`, `musicStore.js` atomic D1 / locked KV playlist tracks, `migrate.js` lazy & batched KV-to-D1 migration).
 - `src/worker/config.js` — Defaults, KV persistence (`config:panel`), and strict server-side sanitization (`sanitizePublicConfig`).
 - `src/worker/auth.js` — Telegram Mini App `initData` HMAC-SHA256 verification & signed private media tokens.
 - `src/worker/antispam.js` — 5-layer shield: CAS blacklist (`api.cas.chat`), Unicode de-obfuscation & keyword presets, unverified media/link/forward risk scoring, new-visitor probation review queue, edit guard, and spam counter.
