@@ -20,6 +20,24 @@ const TAG_EN = {
 
 export const RECENT_RELEASES = [
   {
+    version: '2.6.1',
+    url: 'https://github.com/mango0114/rose-panel-bot/releases/tag/v2.6.1',
+    items: [
+      {
+        tag: '新增',
+        tone: 'new',
+        text: '神评楼中楼签名卡片（默认关闭）：1:1 复刻评论区楼中楼反转签名，可与 /settop 顶部横幅共存；内置 6 套搞笑梗模板，开启后点名片右上角 ✎ 2 秒改上下两句，访客可点 ♡ +1 或点「回复」直达私聊',
+        textEn: 'Witty comment-reply signature card (off by default): coexists with /settop banner, includes 6 presets, 2-second ✎ quick edit right on the card, interactive local heart likes, and a "Reply" DM shortcut.',
+      },
+      {
+        tag: '改进',
+        tone: 'imp',
+        text: '名片双栏布局优化：开启黑胶留声机或像素宠物时，自动提至右栏「最近在听」正下方首屏可见，与歌单紧贴联动，「来信礼仪」顺延收纳至左栏下方',
+        textEn: 'Balanced dual-column card layout: moves the vinyl turntable / pixel pet right beneath Recently Listening above the fold and tucks Contact Etiquette cleanly below.',
+      },
+    ],
+  },
+  {
     version: '2.6.0',
     url: 'https://github.com/mango0114/rose-panel-bot/releases/tag/v2.6.0',
     items: [
