@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="RosePanel Bot Banner" width="100%" />
+<img src="docs/assets/banner.webp" alt="RosePanel Bot Banner" width="100%" />
 
 **免建群即可收发私信、在面板里直接聊天发图的防广告 Telegram 机器人。**  
 支持手机 / 折叠屏 / iPad / 桌面全端双栏 · 0.2 秒启动个人面板 · Cloudflare Workers 免费部署。
 
-✨ **v2.5.0 自定义随机壁纸 · Komari 账单与 12 格延迟波动条 · 已拦截明细 · 免 TG 会员简介文案指南**
+✨ **[v2.6.0](CHANGELOG.md) `/settop` 顶部图片签名横幅 · 首条外链静默拦截与 30 天可恢复拦截箱 · D1 本地 AI 自学习 · 站长 API 额度看板**
 
 [![最新版本](https://img.shields.io/github/v/release/mango0114/rose-panel-bot?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&logo=github&logoColor=white&labelColor=2E3136&color=A32952)](https://github.com/mango0114/rose-panel-bot/releases/latest)
 [![Stars](https://img.shields.io/github/stars/mango0114/rose-panel-bot?label=Stars&logo=github&logoColor=white&labelColor=2E3136&color=E56B92)](https://github.com/mango0114/rose-panel-bot/stargazers)
@@ -21,7 +21,7 @@
 
 **🇨🇳 简体中文** · [🇭🇰 繁體中文](README_ZH_TW.md) · [🇺🇸 English](README_EN.md)
 
-[极简部署](#deploy) · [零基础教程](docs/SETUP_GUIDE.md) · [在线体验](https://t.me/Rose202_bot) · [老用户升级](#upgrade) · [常见问题](#faq) · ❤️ [**赞助支持**](#sponsor)
+[极简部署](#deploy) · [零基础教程](docs/SETUP_GUIDE.md) · [在线体验](https://t.me/Rose202_bot) · [老用户升级](#upgrade) · [更新日志](CHANGELOG.md) · [常见问题](#faq) · ❤️ [**赞助支持**](#sponsor)
 
 </div>
 
@@ -30,28 +30,16 @@
 
 ---
 
-<a id="whats-new"></a>
-## <img src="docs/assets/stickers/sparkle.webp" width="22" height="22" align="absmiddle" /> v2.5.0 最近更新
-
-- **自定义壁纸与随机轮播（`/setbg` + 外链 / 随机 API）**：私聊发 `/setbg` 最多攒 12 张站内缩略图墙，或填多行直链 / 随机壁纸接口；默认 `0px` 原图锐利显示，探针顶部 `3 / 3 台` 外框全透明不遮挡壁纸主体，支持探针页 **`🔀` 一键换图**。
-- **Komari 探针账单、12 格延迟波动条与具体硬件读数**：自动识别免费 / 长期 / 自动续费 / 剩余价值（默认仅站长可见）、渲染近 1 小时 12 格丢包延迟热力条（5 分钟复用缓存，0 额外 KV 写入），并在进度条下方显示具体核数/负载/内存/硬盘读数。
-- **已拦截明细弹窗 + 免 TG 会员「把名片放出去」指南**：D1 自动升级至 Schema v4，按独立用户去重统计拦截并查看最近 20 条记录与 `TG 资料` 入口；分享弹窗与设置页内置严格 ≤70 字的免费号 `@bot` 简介文案一键复制（无需 Telegram 大会员也能直接用）。
-- **宽屏液态玻璃顶栏 & 中英双语（v2.4.0）**：平板/桌面宽屏（`≥700px`）自动切为顶部固定磨砂液态玻璃导航栏；全面板支持中英双语自动跟随与顶栏 `EN / 中` 即时切换。
-
-> 更早版本与完整记录见 [更新日志 (CHANGELOG.md)](CHANGELOG.md)。
-
----
-
 ## <img src="docs/assets/stickers/tulip.webp" width="22" height="22" align="absmiddle" /> 能做什么
 
 | 能力 | 一句话看懂 |
 | :--- | :--- |
-| **🛡️ 五层防广告 + 5 种验证** | CAS 黑名单、文本去混淆、曲线缺口拖拽 / 表情包题 / Emoji / 常识 / Turnstile、观察期审核与防编辑偷改 |
+| **🛡️ 五层防广告 + 5 种验证** | CAS 黑名单、文本去混淆、曲线缺口拖拽 / 表情包题 / Emoji / 常识 / Turnstile、观察期审核、防编辑偷改与已拦截明细 |
 | **💬 免建群私聊 & 面板直聊** | 填好 `ADMIN_IDS` 就能 Bot 私聊直推回复，高频用户可 `/bind` 切话题群；面板内直接聊天发图撤回，接 D1 提速 400%+ |
 | **🎵 零指令随身歌单 & 留声机** | 转发任意 TG 音频给机器人自动成歌单；≤20MB 站内迷你黑胶跨页播，超 20MB 无损自动切私聊原音质 |
-| **📡 多协议探针 & 告警** | 支持 Komari（含各线路延迟与丢包）、哪吒 v1/v0、NodeGet 与通用 JSON，可选掉线与高负载告警 |
+| **📡 多协议探针 & 告警** | 支持 Komari（含账单、12 格延迟波动条与丢包）、哪吒 v1/v0、NodeGet 与通用 JSON，可选掉线与高负载告警 |
 | **🌐 公开 / 私密双层小站** | 名片附带个人导航页，私密书签服务端严格隔离仅站长可见；附二维码海报、`src_` 渠道追踪与月访客数 |
-| **🎨 全端双栏 · 双语 & 5 套主题** | 适配 iOS / Android 窄屏、iPhone Duo 折叠屏、iPad 与桌面宽屏；内置中英双语切换、顶栏昼夜调光与可选像素小宠物 |
+| **🎨 全端双栏 · 壁纸 & 5 套主题** | 适配手机 / 折叠屏 / iPad / 桌面宽屏；内置中英双语、`/setbg` 自定义随机壁纸、顶栏昼夜调光与可选像素小宠物 |
 | **🌸 群签到积分与徽章（可选）** | 默认关闭零负担；开启后支持群内 `/checkin` 连续签到、7 阶等级、8 枚矢量珐琅徽章与排行榜 |
 
 ---
