@@ -1,0 +1,156 @@
+name: Sync upstream
+
+# 每天 UTC 02:23（北京时间 10:23）自动把 mango0114/rose-panel-bot:main 合入本 fork。
+# 也可在 Actions 页面手动触发。
+#
+# 保护规则：
+# 1. wrangler.toml 冲突时采用上游版本，再自动重新注入本 fork 的 Cloudflare 绑定
+#    （TOPIC_MAP KV id / rose-panel-bot D1 database_id），既保留本地部署目标，
+#    又不会漏掉上游对 wrangler.toml 的新配置（例如新增的 /verify-fallback 路由）。
+# 2. .github/workflows 始终保留本仓库自己的版本：GITHUB_TOKEN 无权推送 workflow
+#    文件改动，上游以后若新增/修改 workflow 也不会被带进来。
+# 3. 其他文件冲突会中止合并并失败，不覆盖本地修改。
+# 4. 合并后先 npm ci + npm test，测试通过才提交并推送 main。
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream
+    if: ${{ github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      UP_REPO: mango0114/rose-panel-bot
+      UP_BRANCH: main
+      MY_BRANCH: main
+      TOPIC_MAP_KV_ID: 1637821e0bdf435799d2f263e2feed10
+      D1_DATABASE_ID: 0ee2ee7b-ff4e-47a6-9443-6294080faf5c
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MY_BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UP_REPO}.git" 2>/dev/null || true
+          git fetch --no-tags upstream "${UP_BRANCH}"
+
+          if git merge-base --is-ancestor "upstream/${UP_BRANCH}" HEAD; then
+            echo "已是最新，无需同步"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git merge --no-commit --no-ff "upstream/${UP_BRANCH}"; then
+            mapfile -t conflicts < <(git diff --name-only --diff-filter=U)
+            echo "冲突文件：${conflicts[*]:-无}"
+            unresolved=0
+            for f in "${conflicts[@]}"; do
+              case "$f" in
+                wrangler.toml)
+                  echo "wrangler.toml 冲突：先取上游版本，随后重新注入本地 Cloudflare 绑定"
+                  git show "upstream/${UP_BRANCH}:wrangler.toml" > "$f"
+                  ;;
+                *)
+                  unresolved=1
+                  ;;
+              esac
+            done
+            if [ "$unresolved" -ne 0 ]; then
+              git merge --abort
+              echo "::error::上游更新与本地代码存在非 wrangler.toml 冲突，已中止合并，请手动处理"
+              exit 1
+            fi
+          fi
+
+          # 无论是否冲突，都以上游文件结构为准重新注入本 fork 的绑定 ID。
+          python3 - <<'PY'
+          import os
+          import re
+
+          path = 'wrangler.toml'
+          text = open(path, encoding='utf-8').read()
+
+          def set_binding(text, header, binding, key, value):
+              pat = re.compile(r'(?ms)^\[\[\s*' + re.escape(header) + r'\s*\]\]\s*\n(.*?)(?=^\[\[|^\[|\Z)')
+              m = pat.search(text)
+              if not m:
+                  raise SystemExit(f'wrangler.toml: section [[{header}]] not found')
+              block = m.group(0)
+              bm = re.search(r'(?m)^binding\s*=\s*"([^"]+)"', block)
+              if not bm or bm.group(1) != binding:
+                  raise SystemExit(f'wrangler.toml: binding {binding} not found in [[{header}]]')
+              line = f'{key} = "{value}"'
+              newblock, count = re.subn(r'(?m)^' + re.escape(key) + r'\s*=\s*"[^"]*"\s*$', line, block)
+              if count == 0:
+                  newblock = re.sub(
+                      r'(?m)^(binding\s*=\s*"' + re.escape(binding) + r'"\s*)$',
+                      lambda mm: mm.group(1) + '\n' + line,
+                      block,
+                      count=1,
+                  )
+                  if newblock == block:
+                      raise SystemExit(f'wrangler.toml: cannot inject {key} for {binding}')
+              return text[:m.start()] + newblock + text[m.end():]
+
+          text = set_binding(text, 'kv_namespaces', 'TOPIC_MAP', 'id', os.environ['TOPIC_MAP_KV_ID'])
+          text = set_binding(text, 'd1_databases', 'DB', 'database_id', os.environ['D1_DATABASE_ID'])
+          open(path, 'w', encoding='utf-8').write(text)
+          PY
+
+          # 始终保留本仓库自己的 .github/workflows（GITHUB_TOKEN 不能推送 workflow 变更）。
+          rm -rf .github/workflows
+          git checkout "$GITHUB_SHA" -- .github/workflows
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "合并后无文件变化"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git status --short
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        if: steps.merge.outputs.changed == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Test merged tree
+        if: steps.merge.outputs.changed == 'true'
+        run: npm test
+
+      - name: Commit and push
+        if: steps.merge.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git commit -q -m "chore: sync upstream $(git rev-parse --short "upstream/${UP_BRANCH}")"
+          git push origin "HEAD:${MY_BRANCH}"
