@@ -102,10 +102,10 @@ jobs:
               if not bm or bm.group(1) != binding:
                   raise SystemExit(f'wrangler.toml: binding {binding} not found in [[{header}]]')
               line = f'{key} = "{value}"'
-              newblock, count = re.subn(r'(?m)^' + re.escape(key) + r'\s*=\s*"[^"]*"\s*$', line, block)
+              newblock, count = re.subn(r'(?m)^' + re.escape(key) + r'[ \t]*=[ \t]*"[^"]*"[ \t]*$', line, block)
               if count == 0:
                   newblock = re.sub(
-                      r'(?m)^(binding\s*=\s*"' + re.escape(binding) + r'"\s*)$',
+                      r'(?m)^(binding[ \t]*=[ \t]*"' + re.escape(binding) + r'"[ \t]*)$',
                       lambda mm: mm.group(1) + '\n' + line,
                       block,
                       count=1,
